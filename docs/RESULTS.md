@@ -3772,3 +3772,13 @@ After the report changes, the locked/offline workspace suite reported **977 pass
 3 ignored**. Workspace Clippy passed with warnings denied. A read-only hosted `SELECT 1` using
 `sslmode=require` succeeded. This confirms database authentication, not migration state.
 Docker daemon probes still timed out, so there was no complete local CI pass, hosted rollout or push.
+
+### Release gate and hosted test project
+
+`a27dc6f` adds Owner-only Daily Movement, Monthly Movement and Movement Register views. The date controls select frozen piece-ledger events; totals sum exact quantities before formatting. Missing historical snapshots are reported as unavailable. No generated Android assets or Windows schema were committed.
+
+**Full local CI: PASS, 1,325 s.** Formatting 3 s; Clippy 65 s; workspace tests 442 s (989 passed, 0 failed, 3 ignored); disposable server checks 488 s (590/590 pgTAP); macOS app and DMG 82 s; Android APK 60 s; Windows cross-build and target Clippy 185 s.
+
+**Hosted:** All 33 migrations applied in order. Auth health, REST and migration RPC returned 200; the RPC matched 33/33. All 13 pgTAP suites passed (590/590) with the synthetic claim-role setting scoped to each test transaction. Without it, ten suites stopped at role denial. Real sign-in was checked separately: temporary Owner and Manager accounts were created, signed in and deleted (200). A synthetic REST bill totaled 300 paise; a separate authenticated Owner pull saw the invoice and its 120-paise cost. The Manager pull had neither the Owner section nor cost fields. All temporary users were deleted; the synthetic ledger and migrated schema remain.
+
+**Coverage limits:** The destructive reset-based conformance and REST suites ran locally, not on hosted. The hosted write/read smoke used separate authenticated clients, not a completed macOS-to-Android app run. A headless Android emulator appeared in ADB, but an app pull and same-account two-device propagation were not verified.
