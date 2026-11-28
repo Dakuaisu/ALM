@@ -208,7 +208,7 @@ impl ConfirmationFixture {
             .unwrap_or(0)
         };
         let profit_of = |window: DashboardWindow| {
-            self.sales_history(
+            self.sales_history_for_reports(
                 role,
                 today,
                 SalesPeriod::Custom((Some(window.start), Some(window.end))),

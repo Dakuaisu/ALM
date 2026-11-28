@@ -3740,3 +3740,35 @@ The names below identify assertions changed or added within existing tests and r
 **Historical probes only:** Earlier Auth health, temporary user creation, password sign-in and deletion returned 200. The REST root returned 401 with the publishable credential and 200 with the administrative credential. The migration RPC returned 404 when 30 repository migrations were counted; the hosted match count was unknown. At that time `psql` couldn't verify the server certificate and no migrations were applied. The owner now reports that the database connection works; that's not a verified hosted migration or readiness result.
 
 **Hosted NOT RUN pending a complete `local_ci.sh` pass:** No current hosted readiness probe, pgTAP, conformance or REST suite, app sign-in, or two-device bill pull and Manager cost-filtering check. No new hosted mutations, schema changes or GitHub Actions secrets were made.
+
+### DEC-035 local report-consumer follow-up
+
+The live Sales projection now uses a checkout-capable report-history path, while the existing
+`sales_history` compatibility API retains its whole-checkout rejection. Named customer ledgers
+accept the posted checkout totals, allowing both Owner and cost-free Manager projections to
+rebuild. Local rendered-output checks cover Sales and Dashboard Today/Month with `1/3` and `1/6`
+packet sales frozen under different pack sizes, their exact `1/2`-packet monthly sum, and the
+Owner-only monthly P&L. The local-device check exercises the actual projection and render path.
+
+The app's monthly report is monetary P&L; it does not contain a monthly movement table. There is
+no Rust app daily or dated movement screen or export. `open_daily_piece_movement_register`
+exposes exact pieces and a current display pack, with frozen receipt/count/sale snapshots; missing
+historical snapshots produce explicit errors. `open_daily_movement_register` remains the legacy
+whole-packet compatibility API, including its original assertions. No new screen was added.
+
+Local focused checks, run one Cargo test command at a time with one test thread:
+
+```sh
+env -u ALM_HOSTED_REST -u ALM_PG_URL cargo test --locked --offline -p alm-app --lib dec035_report_tests -- --test-threads=1
+cargo test --locked --offline -p alm-core --test dec035_reports -- --test-threads=1
+cargo test --locked --offline -p alm-core --test piece_inventory -- --test-threads=1
+cargo test --locked --offline -p alm-core --lib -- --test-threads=1
+```
+
+These checks use synthetic local data only. They do not establish hosted, SQL-authority,
+cross-device, native visual, or release-gate parity.
+
+After the report changes, the locked/offline workspace suite reported **977 passed, 0 failed,
+3 ignored**. Workspace Clippy passed with warnings denied. A read-only hosted `SELECT 1` using
+`sslmode=require` succeeded. This confirms database authentication, not migration state.
+Docker daemon probes still timed out, so there was no complete local CI pass, hosted rollout or push.

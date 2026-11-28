@@ -173,10 +173,7 @@ impl ConfirmationFixture {
             {
                 continue;
             }
-            if !matches!(review.payment, ProposedPayment::Named(_))
-                || ((review.checkout.is_some() || !review.draft.crate_rows().is_empty())
-                    && !review.is_named_crate_sale())
-            {
+            if !matches!(review.payment, ProposedPayment::Named(_)) {
                 return Err(ConfirmationError::InvalidDraft);
             }
             let date = review

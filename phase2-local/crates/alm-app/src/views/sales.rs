@@ -11,6 +11,9 @@ use crate::gst_print::esc;
 use crate::quantity_display::{indian_digits, packet_ratio};
 
 #[cfg(test)]
+#[path = "dec035_report_tests.rs"]
+mod dec035_report_tests;
+#[cfg(test)]
 #[path = "sales_test.rs"]
 mod tests;
 

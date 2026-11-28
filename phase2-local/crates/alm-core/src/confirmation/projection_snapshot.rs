@@ -59,7 +59,7 @@ impl ConfirmationFixture {
         // The sales list's own period filter needs a date; `All` ignores it.
         let any_day = BillDate::new(2000, 1, 1).map_err(|_| ConfirmationError::InvalidDraft)?;
         let (history, sales_unsupported) =
-            match self.sales_history(role, any_day, SalesPeriod::All, "") {
+            match self.sales_history_for_reports(role, any_day, SalesPeriod::All, "") {
                 Ok(history) => (history.rows, None),
                 Err(ConfirmationError::UnsupportedSalesRecord(id)) => (Vec::new(), Some(id)),
                 Err(error) => return Err(error),

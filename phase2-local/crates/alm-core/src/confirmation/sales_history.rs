@@ -68,6 +68,14 @@ pub struct SalesHistory {
     pub collected: SalesCollected,
 }
 
+struct HistorySelection<'a> {
+    role: Role,
+    today: BillDate,
+    period: SalesPeriod,
+    search: &'a str,
+    include_checkout: bool,
+}
+
 fn add(a: Money, b: Money) -> Result<Money, ConfirmationError> {
     a.minor_units()
         .checked_add(b.minor_units())
@@ -99,6 +107,42 @@ impl ConfirmationFixture {
         period: SalesPeriod,
         search: &str,
     ) -> Result<SalesHistory, ConfirmationError> {
+        self.sales_history_for_selection(HistorySelection {
+            role,
+            today,
+            period,
+            search,
+            include_checkout: false,
+        })
+    }
+
+    pub(super) fn sales_history_for_reports(
+        &self,
+        role: Role,
+        today: BillDate,
+        period: SalesPeriod,
+        search: &str,
+    ) -> Result<SalesHistory, ConfirmationError> {
+        self.sales_history_for_selection(HistorySelection {
+            role,
+            today,
+            period,
+            search,
+            include_checkout: true,
+        })
+    }
+
+    fn sales_history_for_selection(
+        &self,
+        selection: HistorySelection<'_>,
+    ) -> Result<SalesHistory, ConfirmationError> {
+        let HistorySelection {
+            role,
+            today,
+            period,
+            search,
+            include_checkout,
+        } = selection;
         if role != Role::Owner {
             return Err(ConfirmationError::AccessDenied);
         }
@@ -155,7 +199,10 @@ impl ConfirmationFixture {
             if !in_range(date) {
                 continue;
             }
-            if review.draft.crate_rows().is_empty() && review.checkout.is_some() {
+            if !include_checkout
+                && review.draft.crate_rows().is_empty()
+                && review.checkout.is_some()
+            {
                 return Err(ConfirmationError::UnsupportedSalesRecord(*id));
             }
             let (name, customer) = match review.draft.customer() {
