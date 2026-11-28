@@ -13,6 +13,10 @@ use alm_sync::{AuthError, GoTrueSession, RestAuthority, SalesAuthority};
 use crate::gst_print::esc;
 use crate::{AppState, Trial, text, with};
 
+#[path = "hosted_config.rs"]
+mod hosted_config;
+pub(crate) use hosted_config::startup_config;
+
 /// Three lines: REST URL, auth URL, public key. No token is ever written.
 const FILE: &str = "rest-authority.txt";
 

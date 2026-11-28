@@ -32,6 +32,7 @@ impl RestAuthority {
     pub fn new(base: &str, apikey: &str) -> Self {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(20)))
             .build()
             .into();

@@ -189,7 +189,7 @@ impl Trial {
             owner: true,
             revoked: false,
             rest: None,
-            rest_config: crate::dev_authority::read(device_root),
+            rest_config: crate::dev_authority::startup_config(device_root)?,
             session: None,
             credentials: Box::new(crate::credentials::MemoryStore::default()),
             saved_refresh: None,
