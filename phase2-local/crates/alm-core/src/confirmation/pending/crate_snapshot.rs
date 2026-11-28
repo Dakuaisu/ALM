@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-use crate::{SaleUnit, crate_row_codec};
+use crate::crate_row_codec;
 
 use super::{
     DraftId, InvalidStoredText, Money, ProposedPayment, ProvisionalDraft, Review, decode_customer,
@@ -163,14 +163,6 @@ pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
         return Err(invalid());
     }
     let packs = decode_packs(packs)?;
-    if rows
-        .iter()
-        .flat_map(|row| row.components())
-        .zip(&packs)
-        .any(|(component, &pack)| component.unit == SaleUnit::Case && pack != NonZeroU32::MIN)
-    {
-        return Err(invalid());
-    }
     let mut draft =
         ProvisionalDraft::new(DraftId::new(id.parse().map_err(|_| invalid())?), Vec::new())
             .with_customer(decode_customer(customer)?);

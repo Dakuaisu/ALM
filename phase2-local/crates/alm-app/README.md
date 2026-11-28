@@ -18,6 +18,28 @@ cargo tauri android build --debug --apk --target aarch64
 string fills the form (`data-submit` submits an intent); `button[data-copy]` writes the
 command's text to the clipboard. Tests: `node --test tests/*.test.cjs`.
 
+## DEC-035 packet display
+
+`src/quantity_display.rs` formats exact nonnegative packet ratios with Indian digit grouping
+and the HTML `fmtN` display precision (two decimal places, rounded, without trailing zeroes).
+It formats exact stock piece counts using the current nonzero pack size, for example 93 pieces
+in a pack of 10 as `9 + 3pc`; exact multiples remain whole packets. Display rounding never
+changes stored quantities. The existing integer grouping helper is shared with GST printing.
+
+Stock, Reorder, Order, Products and dead-stock labels use the current ledger's exact piece
+count and current pack. Dashboard and Sales add the exact packet ratios from each sale's frozen
+pack snapshots before formatting. Stock quantities come from the same checkpoint's Owner book
+or cost-free Manager book; no whole-packet `on_hand` field is reinterpreted as pieces. Manager
+views continue to exclude buy rates, FIFO lots, stock value and profit (DEC-034).
+
+The core also exposes `open_daily_piece_movement_register` with signed piece balances and the
+current display pack. Newly recorded receipts retain the credited product and pack snapshot in
+the existing book representation. Older receipts without these snapshots produce an explicit
+missing-snapshot error instead of a guessed historical balance. The older whole-packet movement
+API remains for compatibility; the app currently has no dated movement screen. The source oracle
+is `ALM_Business_Manager.html` lines 394–398, 1033–1062, 1150–1157, 2760–2799 and 6110–6129;
+DEC-035 is in `docs/DECISIONS.md`.
+
 ## Platform notes
 
 - **Android safe area.** The system-bar and display-cutout padding is applied natively in

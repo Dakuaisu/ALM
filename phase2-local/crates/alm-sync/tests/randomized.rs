@@ -90,20 +90,17 @@ fn pack(product: u64, piece: bool) -> u32 {
 }
 
 impl Posted {
-    /// Packets for loading, or `None` when a crate's pieces don't make whole packets.
-    fn packets(&self) -> Option<u64> {
-        let mut packets: u64 = self.lines.iter().map(|l| u64::from(l.1)).sum();
+    /// Half-packets for loading; this fixture has only pack sizes one and two.
+    fn half_packets(&self) -> u64 {
+        let mut packets: u64 = self.lines.iter().map(|l| 2 * u64::from(l.1)).sum();
         for (_, _, crates, components) in &self.crates {
             for (product, qty, piece) in components {
                 let demand = u64::from(*qty) * u64::from(*crates);
                 let pack = u64::from(pack(*product, *piece));
-                if demand % pack != 0 {
-                    return None;
-                }
-                packets += demand / pack;
+                packets += demand * 2 / pack;
             }
         }
-        Some(packets)
+        packets
     }
 
     /// Rows plus loading: `Σ qty × rate + Σ crates × rate + packets × loading`.
@@ -114,7 +111,8 @@ impl Posted {
                 .iter()
                 .map(|c| i64::from(c.2) * c.1)
                 .sum::<i64>();
-        Some(rows + i64::try_from(self.packets()?).ok()? * self.loading)
+        let half_packets = i64::try_from(self.half_packets()).ok()?;
+        Some(rows + (half_packets * self.loading + 1) / 2)
     }
 }
 
@@ -184,9 +182,7 @@ impl Run {
     /// preview all show its rows plus its loading charge.
     fn check_total(&self, draft: DraftId, bill: &Posted, receipt: Option<Money>) {
         let Some(expected) = bill.total() else {
-            self.fail(&format!(
-                "bill {draft} posted with pieces that don't make packets"
-            ))
+            self.fail(&format!("bill {draft} total overflow"))
         };
         if let Some(total) = receipt
             && total.minor_units() != expected
@@ -298,6 +294,7 @@ fn setup(seed: u64) -> (Run, Vec<Template>) {
 struct Counts {
     bills: usize,
     posted: usize,
+    loose: usize,
     /// Posted bills of several crate rows and no item line.
     crate_only: usize,
     edits: usize,
@@ -412,8 +409,16 @@ fn run_seed(seed: u64) -> Counts {
                 if let Intent::PostSale(sale) = &intent {
                     new_bill_invariant(&run, &sale.draft, &bill);
                 }
-                if let Ok(Outcome::Sale(receipt)) = run.submit_as(role, &intent) {
+                let result = run.submit_as(role, &intent);
+                if !single
+                    && bill.half_packets() % 2 == 1
+                    && !matches!(result, Ok(Outcome::Sale(_)))
+                {
+                    run.fail(&format!("loose-piece bill rejected: {result:?}"));
+                }
+                if let Ok(Outcome::Sale(receipt)) = result {
                     n.posted += 1;
+                    n.loose += usize::from(bill.half_packets() % 2 == 1);
                     n.by_manager += manager;
                     if lines.is_empty() && bill.crates.len() > 1 {
                         n.crate_only += 1;
@@ -523,10 +528,7 @@ fn new_bill_invariant(run: &Run, draft: &alm_core::ProvisionalDraft, bill: &Post
         .directory()
         .new_bill_pricing(run.local.fixture(), None, draft)
     else {
-        if bill.packets().is_some() {
-            run.fail(&format!("New Bill could not price {}", draft.id()));
-        }
-        return;
+        run.fail(&format!("New Bill could not price {}", draft.id()));
     };
     let rows: i64 = pricing
         .items
@@ -535,12 +537,10 @@ fn new_bill_invariant(run: &Run, draft: &alm_core::ProvisionalDraft, bill: &Post
         .map(|l| l.amounts.inclusive.minor_units())
         .chain(pricing.crates.iter().map(|c| c.amount.minor_units()))
         .sum();
-    let packets = bill
-        .packets()
-        .unwrap_or_else(|| run.fail("priced odd pieces"));
+    let half_packets = bill.half_packets();
+    let loading = (i64::try_from(half_packets).unwrap() * bill.loading + 1) / 2;
     if rows != pricing.items_total.minor_units()
-        || u64::from(pricing.packets) != packets
-        || pricing.loading.minor_units() != i64::try_from(packets).unwrap() * bill.loading
+        || pricing.loading.minor_units() != loading
         || pricing.total.minor_units() != rows + pricing.loading.minor_units()
     {
         run.fail(&format!(
@@ -563,6 +563,9 @@ fn randomized_bills_agree_between_core_and_sql_and_add_up() {
     };
     for seed in seeds {
         let n = run_seed(seed);
+        if bills() >= 100 {
+            assert!(n.loose > 0, "seed {seed:#x}: no loose-piece bill posted");
+        }
         assert!(
             n.by_manager > 0,
             "seed {seed:#x}: no Manager command committed"

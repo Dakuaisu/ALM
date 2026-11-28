@@ -29,6 +29,7 @@ pub struct ReorderRow {
     pub item: String,
     pub brand: String,
     pub on_hand: u32,
+    pub stock: super::StockQuantity,
     pub reorder_level: u32,
     pub suggested_quantity: NonZeroU64,
     pub best_supplier: Option<String>,
@@ -51,6 +52,7 @@ struct Candidate<'a> {
     item: &'a str,
     brand: &'a str,
     on_hand: u32,
+    stock: super::StockQuantity,
     reorder_level: u32,
     suggested_quantity: NonZeroU64,
     buy_rate: Money,
@@ -67,7 +69,7 @@ impl Catalog {
                 .details
                 .as_ref()
                 .map_or(default_reorder, |details| details.reorder_level);
-            Some((id, product.stock, reorder_level))
+            Some((id, product.packets(), reorder_level))
         })
     }
 }
@@ -111,12 +113,13 @@ impl ConfirmationFixture {
                     item: candidate.item.to_owned(),
                     brand: candidate.brand.to_owned(),
                     on_hand: candidate.on_hand,
+                    stock: candidate.stock,
                     reorder_level: candidate.reorder_level,
                     suggested_quantity: candidate.suggested_quantity,
                     best_supplier: quote.map(|(name, _)| name.to_owned()),
                     unit_rate,
                     estimated_cost: Money::from_minor_units(estimated_cost),
-                    status: if candidate.on_hand == 0 {
+                    status: if candidate.stock.pieces == 0 {
                         super::ReorderStatus::Out
                     } else {
                         super::ReorderStatus::Low
@@ -164,8 +167,12 @@ impl ConfirmationFixture {
                 let product = self.catalog.products.get(&id.value())?;
                 let details = product.details.as_ref()?;
                 let reorder_level = details.reorder_level;
-                let on_hand = product.stock;
-                if on_hand > reorder_level {
+                let on_hand = product.packets();
+                let stock = super::StockQuantity {
+                    pieces: product.stock,
+                    pack: product.pack,
+                };
+                if !stock.is_low(reorder_level) {
                     return None;
                 }
                 let (item, buy_rate) = self.supplier_price_product(id)?;
@@ -175,13 +182,17 @@ impl ConfirmationFixture {
                     item,
                     brand: &details.brand,
                     on_hand,
+                    stock,
                     reorder_level,
                     suggested_quantity: NonZeroU64::new(refill).unwrap_or(NonZeroU64::MIN),
                     buy_rate,
                 })
             })
             .collect();
-        candidates.sort_by_key(|candidate| candidate.on_hand);
+        candidates.sort_by(|a, b| {
+            (u64::from(a.stock.pieces) * u64::from(b.stock.pack.get()))
+                .cmp(&(u64::from(b.stock.pieces) * u64::from(a.stock.pack.get())))
+        });
         candidates
     }
 }

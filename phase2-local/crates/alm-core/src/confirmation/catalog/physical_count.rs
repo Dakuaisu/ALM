@@ -67,6 +67,20 @@ pub enum PhysicalCountError {
 pub(super) struct PhysicalCountState {
     pub(super) fridge: u32,
     pub(super) movements: Vec<StockCountMovement>,
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    pub(super) piece_movements: Vec<(u32, u32, u32)>,
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    pub(super) known_piece_movements: Vec<bool>,
+}
+
+impl PhysicalCountState {
+    pub(super) fn piece_movement(&self, index: usize) -> Option<(u32, u32, u32)> {
+        if self.known_piece_movements.get(index) == Some(&false) {
+            None
+        } else {
+            self.piece_movements.get(index).copied()
+        }
+    }
 }
 
 fn require_owner(role: Role) -> Result<(), PhysicalCountError> {
@@ -91,7 +105,7 @@ impl ConfirmationFixture {
             .get(&id.value())
             .ok_or(PhysicalCountError::ProductNotFound)?;
         Ok(PhysicalCount {
-            on_hand: product.stock,
+            on_hand: product.packets(),
             fridge: product.physical_count.fridge,
             movements: &product.physical_count.movements,
         })
@@ -124,8 +138,36 @@ impl ConfirmationFixture {
             .products
             .get_mut(&input.product.value())
             .ok_or(PhysicalCountError::ProductNotFound)?;
-        let from = product.stock;
-        if target != from {
+        let from = product.packets();
+        let pieces = target
+            .checked_mul(product.pack.get())
+            .ok_or(PhysicalCountError::Overflow)?;
+        if pieces != product.stock {
+            let mut history = product.physical_count.piece_movements.clone();
+            let mut known = (0..history.len())
+                .map(|index| {
+                    product
+                        .physical_count
+                        .known_piece_movements
+                        .get(index)
+                        .copied()
+                        .unwrap_or(true)
+                })
+                .collect::<Vec<_>>();
+            for movement in product.physical_count.movements.iter().skip(history.len()) {
+                history.push((
+                    movement
+                        .from
+                        .checked_mul(product.pack.get())
+                        .ok_or(PhysicalCountError::Overflow)?,
+                    movement
+                        .to
+                        .checked_mul(product.pack.get())
+                        .ok_or(PhysicalCountError::Overflow)?,
+                    product.pack.get(),
+                ));
+                known.push(false);
+            }
             let epoch = self
                 .movement_epoch
                 .checked_add(1)
@@ -142,8 +184,13 @@ impl ConfirmationFixture {
                     .filter(|note| !note.is_empty())
                     .map(str::to_owned),
             };
-            product.correct_on_hand(target, input.date);
+            let previous_pieces = product.stock;
+            product.correct_on_hand(pieces, input.date);
             product.physical_count.movements.push(movement);
+            history.push((previous_pieces, pieces, product.pack.get()));
+            known.push(true);
+            product.physical_count.piece_movements = history;
+            product.physical_count.known_piece_movements = known;
             self.movement_epoch = epoch;
         }
         if let Some(fridge) = fridge {
@@ -158,6 +205,7 @@ impl Product {
         match target.cmp(&self.stock) {
             Ordering::Greater => self.lots.push(Lot {
                 remaining: target - self.stock,
+                pack: self.pack,
                 unit_cost: None,
                 date: Some(date),
             }),

@@ -351,21 +351,18 @@ impl ConfirmationFixture {
             .checked_sub(receipt.total.minor_units())
             .and_then(|value| value.checked_add(amounts.total.minor_units()))
             .ok_or(ConfirmationError::Overflow)?;
-        let before = original.crate_packet_demands()?.unwrap_or_default();
-        let after = updated.crate_packet_demands()?.unwrap_or_default();
-        let moves: Vec<_> = original
-            .draft
-            .lines()
+        let count = ordinary
+            + crates
+                .iter()
+                .map(|row| row.components().len())
+                .sum::<usize>();
+        let packs = self.catalog.sale_packs(id, count)?;
+        let before = original.piece_demands_with_packs(&packs)?;
+        let after = updated.piece_demands_with_packs(&packs)?;
+        let moves: Vec<_> = before
             .iter()
-            .chain(&before)
-            .zip(lines.iter().chain(&after))
-            .map(|(old, new)| {
-                (
-                    old.product_id().value(),
-                    old.quantity().get(),
-                    new.quantity().get(),
-                )
-            })
+            .zip(&after)
+            .map(|(old, new)| (old.product().value(), old.pieces(), new.pieces()))
             .collect();
         let catalog = self.catalog.stage_line_edit(id, &moves)?;
         let movement = self

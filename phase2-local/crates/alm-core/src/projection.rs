@@ -491,6 +491,57 @@ impl ProjectionSnapshot {
         view.rows.sort_by_key(|(row, _)| row.on_hand);
         Ok(view)
     }
+
+    /// Combines checkpointed stock rows with the cost-free inventory book from that checkpoint.
+    pub fn stock_view_with_inventory(
+        &self,
+        fixture: &ConfirmationFixture,
+        role: Role,
+        query: &str,
+        low_only: bool,
+    ) -> Result<StockView<'_>, ConfirmationError> {
+        let mut view = self.stock_view(role, "", false)?;
+        view.in_stock = 0;
+        view.low = 0;
+        view.out = 0;
+        let needle = query.trim().to_lowercase();
+        view.rows.retain_mut(|(row, status)| {
+            if let Some(stock) =
+                fixture.product_stock_quantity(role, crate::ProductId::new(row.product))
+            {
+                *status = if stock.pieces == 0 {
+                    StockStatus::Out
+                } else if stock.is_low(row.reorder_level) {
+                    StockStatus::Low
+                } else {
+                    StockStatus::Ok
+                };
+            }
+            match status {
+                StockStatus::Out => view.out += 1,
+                StockStatus::Low => {
+                    view.low += 1;
+                    view.in_stock += 1;
+                }
+                StockStatus::Ok => view.in_stock += 1,
+            }
+            row.item.to_lowercase().contains(&needle) && (!low_only || *status != StockStatus::Ok)
+        });
+        view.rows.sort_by(|(a, _), (b, _)| {
+            let a = fixture
+                .product_stock_quantity(role, crate::ProductId::new(a.product))
+                .map_or((u64::from(a.on_hand), 1), |stock| {
+                    (u64::from(stock.pieces), u64::from(stock.pack.get()))
+                });
+            let b = fixture
+                .product_stock_quantity(role, crate::ProductId::new(b.product))
+                .map_or((u64::from(b.on_hand), 1), |stock| {
+                    (u64::from(stock.pieces), u64::from(stock.pack.get()))
+                });
+            (a.0 * b.1).cmp(&(b.0 * a.1))
+        });
+        Ok(view)
+    }
 }
 
 /// The freshness label for projected screens: "as of 24-Nov-2026 10:42 UTC".

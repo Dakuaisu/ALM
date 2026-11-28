@@ -47,7 +47,9 @@ impl Catalog {
                 buy: p.pricing.buy(),
                 margin: p.pricing.margin(),
                 sell: p.pricing.sell(),
-                stock: p.stock,
+                stock: p.packets(),
+                piece_qty: p.stock,
+                pack_size: p.pack.get(),
                 seeded_opening: p.seeded_opening,
                 fridge: p.physical_count.fridge,
                 lots: p
@@ -55,11 +57,20 @@ impl Catalog {
                     .iter()
                     .map(|lot| BookLot {
                         date: lot.date,
-                        remaining: lot.remaining,
+                        remaining: lot.remaining / lot.pack.get(),
                         unit_cost: money(lot.unit_cost),
+                        piece_qty: lot.remaining,
+                        pack_size: lot.pack.get(),
                     })
                     .collect(),
                 counts: p.physical_count.movements.clone(),
+                count_pieces: p
+                    .physical_count
+                    .movements
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| p.physical_count.piece_movement(index))
+                    .collect(),
             })
             .collect()
     }
@@ -82,12 +93,20 @@ impl Catalog {
             .range((sale, 0, 0, 0)..)
             .take_while(|((s, ..), _)| *s == sale)
             .map(|(&(_, line, product, lot), &(quantity, cost))| {
+                let pack = a
+                    .packs
+                    .get(&(sale, line))
+                    .copied()
+                    .unwrap_or(std::num::NonZeroU32::MIN);
                 Ok(BookAllocation {
                     line: index(line)?,
                     product,
                     lot: index(lot)?,
-                    quantity,
+                    quantity: quantity.div_ceil(pack.get()),
                     cost: money(cost),
+                    piece_qty: quantity,
+                    pack_size: pack.get(),
+                    cost_basis: a.line_bases.get(&(sale, line)).copied(),
                 })
             })
             .collect::<Result<_, ConfirmationError>>()?;
@@ -103,13 +122,17 @@ impl Catalog {
             product_order: Vec::new(),
             allocations: AllocationState {
                 records: BTreeMap::new(),
+                packs: BTreeMap::new(),
+                line_bases: BTreeMap::new(),
                 sale_costs: BTreeMap::new(),
                 line_units: BTreeMap::new(),
             },
         };
         for p in products {
             let product = Product {
-                stock: p.stock,
+                stock: p.piece_qty,
+                pack: std::num::NonZeroU32::new(p.pack_size)
+                    .ok_or(ConfirmationError::InvalidDraft)?,
                 seeded_opening: p.seeded_opening,
                 pricing: ProductPricing::from_parts(p.buy, p.margin, p.sell),
                 details: p.details.as_ref().map(|d| ProductDetails {
@@ -125,15 +148,47 @@ impl Catalog {
                 lots: p
                     .lots
                     .iter()
-                    .map(|lot| Lot {
-                        remaining: lot.remaining,
-                        unit_cost: lot.unit_cost.map(Money::minor_units),
-                        date: lot.date,
+                    .map(|lot| {
+                        Ok(Lot {
+                            remaining: lot.piece_qty,
+                            pack: std::num::NonZeroU32::new(lot.pack_size)
+                                .ok_or(ConfirmationError::InvalidDraft)?,
+                            unit_cost: lot.unit_cost.map(Money::minor_units),
+                            date: lot.date,
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>, ConfirmationError>>()?,
                 physical_count: PhysicalCountState {
                     fridge: p.fridge,
                     movements: p.counts.clone(),
+                    piece_movements: p
+                        .counts
+                        .iter()
+                        .enumerate()
+                        .map(
+                            |(index, count)| match p.count_pieces.get(index).copied().flatten() {
+                                Some((from, to, pack)) if pack > 0 => Ok((from, to, pack)),
+                                Some(_) => Err(ConfirmationError::InvalidDraft),
+                                None => Ok((
+                                    count
+                                        .from
+                                        .checked_mul(p.pack_size)
+                                        .ok_or(ConfirmationError::Overflow)?,
+                                    count
+                                        .to
+                                        .checked_mul(p.pack_size)
+                                        .ok_or(ConfirmationError::Overflow)?,
+                                    p.pack_size,
+                                )),
+                            },
+                        )
+                        .collect::<Result<Vec<_>, ConfirmationError>>()?,
+                    known_piece_movements: p
+                        .counts
+                        .iter()
+                        .enumerate()
+                        .map(|(index, _)| p.count_pieces.get(index).copied().flatten().is_some())
+                        .collect(),
                 },
             };
             if catalog.products.insert(p.id, product).is_some() {
@@ -152,8 +207,27 @@ impl Catalog {
             for r in &sale.allocations {
                 a.records.insert(
                     (sale.draft, position(r.line)?, r.product, position(r.lot)?),
-                    (r.quantity, r.cost.map(Money::minor_units)),
+                    (r.piece_qty, r.cost.map(Money::minor_units)),
                 );
+                let pack = std::num::NonZeroU32::new(r.pack_size)
+                    .ok_or(ConfirmationError::InvalidDraft)?;
+                if a.packs
+                    .insert((sale.draft, position(r.line)?), pack)
+                    .is_some_and(|old| old != pack)
+                {
+                    return Err(ConfirmationError::InvalidDraft);
+                }
+                if let Some(basis) = r.cost_basis {
+                    if basis.0 < 0 || basis.1 <= 0 || basis.2 == 0 {
+                        return Err(ConfirmationError::InvalidDraft);
+                    }
+                    if a.line_bases
+                        .insert((sale.draft, position(r.line)?), basis)
+                        .is_some_and(|old| old != basis)
+                    {
+                        return Err(ConfirmationError::InvalidDraft);
+                    }
+                }
             }
         }
         Ok(catalog)

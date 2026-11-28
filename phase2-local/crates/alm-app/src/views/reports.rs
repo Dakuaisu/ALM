@@ -10,7 +10,8 @@ use alm_core::confirmation::{
 use alm_core::{BillDate, Role};
 
 use super::{denied, money_r};
-use crate::gst_print::{esc, indian_digits};
+use crate::gst_print::esc;
+use crate::quantity_display::stock_label;
 
 pub fn reports_screen(
     fixture: &ConfirmationFixture,
@@ -63,7 +64,12 @@ pub fn reports_screen(
             html,
             r#"<tr><td>{}</td><td class="num">{} pkt</td><td class="muted">{}</td><td class="num">{}</td></tr>"#,
             esc(row.item.as_deref().unwrap_or("—")),
-            indian_digits(u64::from(row.on_hand)),
+            fixture
+                .product_stock_quantity(role, row.product)
+                .map_or_else(
+                    || "—".to_owned(),
+                    |stock| stock_label(u64::from(stock.pieces), stock.pack.into()),
+                ),
             row.last_sale
                 .map_or_else(|| "never".to_owned(), alm_core::BillDate::display),
             money_r(row.locked_value)

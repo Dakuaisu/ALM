@@ -8,6 +8,7 @@ use alm_core::confirmation::{ConfirmationFixture, ReorderError, ReorderStatus};
 
 use super::denied;
 use crate::gst_print::{esc, indian_digits, inr};
+use crate::quantity_display::stock_label;
 
 pub fn reorder_screen(fixture: &ConfirmationFixture, role: Role) -> Result<String, ReorderError> {
     let rows = match fixture.open_reorder_planner(role) {
@@ -39,19 +40,19 @@ pub fn reorder_screen(fixture: &ConfirmationFixture, role: Role) -> Result<Strin
         r#"<div class="tbl-wrap" style="max-height:62vh"><table><thead><tr><th>Item</th><th class="num">On Hand</th><th class="num">Reorder</th><th class="num">Suggested Qty</th><th>Status</th></tr></thead><tbody>"#
     };
     for row in rows {
-        let supplier = match &row.best_supplier {
-            Some(name) => format!(
-                r#"<span><b class="pos">{}</b> @ ₹{}</span>"#,
-                esc(name),
-                inr(row.unit_rate)
-            ),
-            None => format!(r#"<span class="muted">buy ₹{}</span>"#, inr(row.unit_rate)),
-        };
         let (out, tag) = match row.status {
             ReorderStatus::Out => (" neg", r#"<span class="tag out">OUT</span>"#),
             ReorderStatus::Low => ("", r#"<span class="tag low">LOW</span>"#),
         };
         let priced = if owner {
+            let supplier = match &row.best_supplier {
+                Some(name) => format!(
+                    r#"<span><b class="pos">{}</b> @ ₹{}</span>"#,
+                    esc(name),
+                    inr(row.unit_rate)
+                ),
+                None => format!(r#"<span class="muted">buy ₹{}</span>"#, inr(row.unit_rate)),
+            };
             format!(
                 r#"<td>{supplier}</td><td class="num">{}</td>"#,
                 row.estimated_cost_display()
@@ -64,7 +65,7 @@ pub fn reorder_screen(fixture: &ConfirmationFixture, role: Role) -> Result<Strin
             r#"<tr><td><b>{}</b><div class="muted" style="font-size:11px">{}</div></td><td class="num{out}">{}</td><td class="num">{}</td><td class="num" style="font-weight:700;color:var(--accent)">{} pkt</td>{priced}<td>{tag}</td></tr>"#,
             esc(&row.item),
             esc(&row.brand),
-            indian_digits(u64::from(row.on_hand)),
+            stock_label(u64::from(row.stock.pieces), row.stock.pack.into()),
             indian_digits(u64::from(row.reorder_level)),
             indian_digits(row.suggested_quantity.get()),
         );

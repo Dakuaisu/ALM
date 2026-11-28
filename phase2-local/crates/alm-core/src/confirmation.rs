@@ -40,6 +40,7 @@ mod pending;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod pending;
+mod piece_demand;
 mod posting;
 mod preview;
 mod projection_snapshot;
@@ -56,13 +57,14 @@ pub use crate::SaleUnit;
 pub use cashbook::{CashBookDay, CashBookEntry, CashBookKind};
 use catalog::Catalog;
 pub use catalog::{
-    DailyMovementError, DailyMovementRow, PhysicalCount, PhysicalCountError, PhysicalCountInput,
-    PriceField, ProductEntry, ProductEntryError, ProductList, ProductListRow, ProductPriceInput,
-    ProductPricing, ProductTaxOverrides, ProductText, ReorderError, ReorderRow, ReorderStatus,
-    ResolvedProductTax, StockCountMovement, StockCountReason, StockList, StockListRow, StockLotRow,
-    StockLots, StockLotsError, StockStatus,
+    DailyMovementError, DailyMovementRow, DailyPieceMovementRow, PhysicalCount, PhysicalCountError,
+    PhysicalCountInput, PieceMovementError, PriceField, ProductEntry, ProductEntryError,
+    ProductList, ProductListRow, ProductPriceInput, ProductPricing, ProductTaxOverrides,
+    ProductText, ReorderError, ReorderRow, ReorderStatus, ResolvedProductTax, StockCountMovement,
+    StockCountReason, StockList, StockListRow, StockLotRow, StockLots, StockLotsError,
+    StockQuantity, StockStatus,
 };
-pub use checkout::{CheckoutAmounts, CheckoutTerms, LineTerms, ProductTerms};
+pub use checkout::{CheckoutAmounts, CheckoutTerms, LineTerms, PacketRatio, ProductTerms};
 pub use counter::{Counter, CounterAttention, CounterBill, CounterRecent, CounterTag, CreationKey};
 pub use crate_list::{CrateListRow, crate_component_from_text};
 use crate_templates::CrateTemplateBook;
@@ -103,6 +105,7 @@ pub use manual_godown::{
 };
 pub use payment::ProposedPayment;
 pub use pending::PendingError;
+pub use piece_demand::PieceDemand;
 use preview::PreviewPayment;
 pub use preview::{BalanceMode, BillPreview, PreviewLine, PreviousBalance};
 use purchase_orders::PurchaseBook;
@@ -403,12 +406,7 @@ impl ConfirmationFixture {
     ) -> Result<(Vec<Money>, Option<Vec<std::num::NonZeroU32>>), ConfirmationError> {
         // Crate rows alone (HTML `saveBill` whose lines are all crates) as New Bill copied them:
         // each with its name and rate. An unpriced crate row alone is a `sell_crate` checkout.
-        let crate_only = draft.lines().is_empty()
-            && !draft.crate_rows().is_empty()
-            && draft
-                .crate_rows()
-                .iter()
-                .all(|row| row.name().is_some() && row.rate().is_some());
+        let crate_only = draft.lines().is_empty() && !draft.crate_rows().is_empty();
         let mut prices = if crate_only {
             Vec::new()
         } else {

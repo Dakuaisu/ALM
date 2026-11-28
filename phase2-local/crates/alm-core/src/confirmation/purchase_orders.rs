@@ -88,11 +88,27 @@ pub struct SavedPurchaseLine {
     pub received: u32,
     cancelled: u32,
     receipts: Vec<PurchaseReceipt>,
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    receipt_inventory: Vec<Option<ReceiptInventory>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
+pub(super) enum ReceiptInventory {
+    Unmatched,
+    Applied(ProductId, NonZeroU32),
 }
 
 impl SavedPurchaseLine {
     pub const fn receipts(&self) -> &[PurchaseReceipt] {
         self.receipts.as_slice()
+    }
+
+    pub(in crate::confirmation) fn receipt_inventory(
+        &self,
+        index: usize,
+    ) -> Option<ReceiptInventory> {
+        self.receipt_inventory.get(index).copied().flatten()
     }
 
     pub const fn remaining(&self) -> u32 {
@@ -241,6 +257,23 @@ impl ConfirmationFixture {
 }
 
 impl PurchaseBook {
+    pub(in crate::confirmation) fn configure_first_pack(
+        &mut self,
+        id: ProductId,
+        pack: NonZeroU32,
+    ) {
+        for line in self.orders.iter_mut().flat_map(|order| &mut order.items) {
+            for saved in line.receipt_inventory.iter_mut().flatten() {
+                match saved {
+                    ReceiptInventory::Applied(product, saved_pack) if *product == id => {
+                        *saved_pack = pack;
+                    }
+                    ReceiptInventory::Applied(..) | ReceiptInventory::Unmatched => {}
+                }
+            }
+        }
+    }
+
     /// Drops a deleted product's purchase metadata and quotes; saved orders keep their lines.
     pub(super) fn forget_product(&mut self, id: ProductId) {
         self.products.retain(|product| product.id != id);
@@ -293,6 +326,7 @@ impl PurchaseBook {
                     received: 0,
                     cancelled: 0,
                     receipts: Vec::new(),
+                    receipt_inventory: Vec::new(),
                 }
             })
             .collect();

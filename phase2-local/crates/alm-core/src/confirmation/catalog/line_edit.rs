@@ -37,11 +37,15 @@ impl Catalog {
                 staged.release(sale, line, product, from - to)?;
             }
             total = match (total, frozen) {
-                (Some(sum), Some(unit)) => Some(
-                    unit.checked_mul(i64::from(to))
-                        .and_then(|cost| sum.checked_add(cost))
-                        .ok_or(ConfirmationError::Overflow)?,
-                ),
+                (Some(sum), Some(unit)) => {
+                    let cost = match self.allocations.line_bases.get(&(sale, line)).copied() {
+                        Some(basis) => super::piece_accounting::scaled_basis(basis, to)?,
+                        None => unit
+                            .checked_mul(i64::from(to))
+                            .ok_or(ConfirmationError::Overflow)?,
+                    };
+                    Some(sum.checked_add(cost).ok_or(ConfirmationError::Overflow)?)
+                }
                 _ => None,
             };
         }
@@ -81,13 +85,6 @@ impl Catalog {
             }
             lot.remaining -= taken;
             remaining -= taken;
-            let cost = lot
-                .unit_cost
-                .map(|unit| {
-                    unit.checked_mul(i64::from(taken))
-                        .ok_or(ConfirmationError::Overflow)
-                })
-                .transpose()?;
             let entry = self
                 .allocations
                 .records
@@ -97,8 +94,10 @@ impl Catalog {
                 .0
                 .checked_add(taken)
                 .ok_or(ConfirmationError::Overflow)?;
-            entry.1 = match (entry.1, cost) {
-                (Some(a), Some(b)) => Some(a.checked_add(b).ok_or(ConfirmationError::Overflow)?),
+            entry.1 = match (entry.1, lot.unit_cost) {
+                (Some(_), Some(unit)) => Some(super::piece_accounting::piece_cost(
+                    unit, entry.0, lot.pack,
+                )?),
                 _ => None,
             };
             if remaining == 0 {
@@ -144,7 +143,9 @@ impl Catalog {
                 let unit = lot.unit_cost;
                 let kept = held - back;
                 let cost = match (cost, unit) {
-                    (Some(_), Some(unit)) => Some(unit * i64::from(kept)),
+                    (Some(_), Some(unit)) => {
+                        Some(super::piece_accounting::piece_cost(unit, kept, lot.pack)?)
+                    }
                     _ => None,
                 };
                 self.allocations.records.insert(key, (kept, cost));

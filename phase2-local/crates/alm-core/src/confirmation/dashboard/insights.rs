@@ -3,8 +3,8 @@
 //! (L1669–1745) and donut (L1833–1870), as numbers for a renderer to draw.
 use super::{DashboardError, DashboardPeriod, DashboardWindow, windows};
 use crate::confirmation::image_handoff::format_amount;
-use crate::confirmation::{ConfirmationFixture, ReceiptMode, SalesPeriod};
-use crate::{BillDate, DraftCustomer, Money, Role};
+use crate::confirmation::{ConfirmationFixture, PacketRatio, ReceiptMode, SalesPeriod};
+use crate::{BillDate, DraftCustomer, Money, Role, SaleUnit};
 
 /// `deltaChip(cur, prev)`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,6 +49,7 @@ impl Delta {
 pub struct TopProduct {
     pub item: String,
     pub packets: u64,
+    pub exact_packets: PacketRatio,
     pub amount: Money,
     /// Bar width relative to the first row, in whole percent.
     pub bar_percent: u64,
@@ -97,6 +98,7 @@ pub struct DashboardInsights {
     pub sales_delta: Delta,
     pub collected_delta: Delta,
     pub packets: u64,
+    pub exact_packets: PacketRatio,
     pub packets_delta: Delta,
     /// `moneyR(cur.avg)`: sales per bill rounded to whole rupees.
     pub average: Money,
@@ -116,7 +118,8 @@ struct Window {
     sales: i64,
     collected: i64,
     packets: u64,
-    products: Vec<(String, u64, i64)>,
+    exact_packets: PacketRatio,
+    products: Vec<(String, PacketRatio, i64)>,
     customers: Vec<(String, i64)>,
     mix: [i64; 3],
 }
@@ -127,6 +130,54 @@ fn round_div(num: i128, den: i128) -> i128 {
     }
     let (num, den) = if den < 0 { (-num, -den) } else { (num, den) };
     (2 * num + den).div_euclid(2 * den)
+}
+
+fn ratio_percent(current: PacketRatio, prior: PacketRatio) -> Result<u64, DashboardError> {
+    let numerator = current
+        .numerator()
+        .checked_mul(prior.denominator())
+        .and_then(|n| n.checked_mul(100))
+        .ok_or(DashboardError::Overflow)?;
+    let denominator = current
+        .denominator()
+        .checked_mul(prior.numerator())
+        .ok_or(DashboardError::Overflow)?;
+    let whole = numerator / denominator;
+    let remainder = numerator % denominator;
+    u64::try_from(whole + u128::from(remainder >= denominator - remainder))
+        .map_err(|_| DashboardError::Overflow)
+}
+
+fn packet_delta(current: PacketRatio, prior: PacketRatio) -> Result<Delta, DashboardError> {
+    if prior.numerator() == 0 {
+        return Ok(Delta::New);
+    }
+    let left = current
+        .numerator()
+        .checked_mul(prior.denominator())
+        .ok_or(DashboardError::Overflow)?;
+    let right = prior
+        .numerator()
+        .checked_mul(current.denominator())
+        .ok_or(DashboardError::Overflow)?;
+    let difference = left.abs_diff(right);
+    if difference
+        .checked_mul(200)
+        .ok_or(DashboardError::Overflow)?
+        < right
+    {
+        return Ok(Delta::Level);
+    }
+    let scaled = difference
+        .checked_mul(100)
+        .ok_or(DashboardError::Overflow)?;
+    let pct = scaled / right + u128::from(scaled % right >= right - scaled % right);
+    let pct = u64::try_from(pct).map_err(|_| DashboardError::Overflow)?;
+    Ok(if left > right {
+        Delta::Up(pct)
+    } else {
+        Delta::Down(pct)
+    })
 }
 
 impl ConfirmationFixture {
@@ -183,21 +234,24 @@ impl ConfirmationFixture {
         let mut top_products = cur.products.clone();
         top_products.sort_by_key(|row| std::cmp::Reverse(row.1));
         top_products.truncate(6);
-        let first = top_products.first().map_or(0, |row| row.1);
+        let first = top_products.first().map_or(PacketRatio::ZERO, |row| row.1);
         let top_products = top_products
             .into_iter()
-            .map(|(item, packets, amount)| TopProduct {
-                bar_percent: if first == 0 {
-                    0
-                } else {
-                    u64::try_from(round_div(i128::from(packets) * 100, i128::from(first)))
-                        .unwrap_or(0)
-                },
-                item,
-                packets,
-                amount: Money::from_minor_units(amount),
+            .map(|(item, exact_packets, amount)| {
+                Ok(TopProduct {
+                    bar_percent: if first == PacketRatio::ZERO {
+                        0
+                    } else {
+                        ratio_percent(exact_packets, first)?
+                    },
+                    item,
+                    packets: u64::try_from(exact_packets.numerator() / exact_packets.denominator())
+                        .map_err(|_| DashboardError::Overflow)?,
+                    exact_packets,
+                    amount: Money::from_minor_units(amount),
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, DashboardError>>()?;
         let mut top_customers = cur.customers.clone();
         top_customers.sort_by_key(|row| std::cmp::Reverse(row.1));
         top_customers.truncate(6);
@@ -205,10 +259,8 @@ impl ConfirmationFixture {
             sales_delta: Delta::between(cur.sales, prev.sales),
             collected_delta: Delta::between(cur.collected, prev.collected),
             packets: cur.packets,
-            packets_delta: Delta::between(
-                i64::try_from(cur.packets).unwrap_or(i64::MAX),
-                i64::try_from(prev.packets).unwrap_or(i64::MAX),
-            ),
+            exact_packets: cur.exact_packets,
+            packets_delta: packet_delta(cur.exact_packets, prev.exact_packets)?,
             average: Money::from_minor_units(average),
             collection_rate,
             profit,
@@ -263,26 +315,68 @@ impl ConfirmationFixture {
             if total - paid > 50 {
                 out.mix[2] = out.mix[2].saturating_add(total - paid);
             }
-            for (index, line) in review.draft.lines().iter().enumerate() {
-                let (quantity, price) = review
-                    .line_values(index)
-                    .map_err(|_| DashboardError::UnsupportedRecord)?;
-                let amount = price.minor_units().saturating_mul(i64::from(quantity));
-                out.packets += u64::from(quantity);
+            let count = review.draft.lines().len()
+                + review
+                    .draft
+                    .crate_rows()
+                    .iter()
+                    .map(|row| row.components().len())
+                    .sum::<usize>();
+            let packs = self
+                .catalog
+                .sale_packs(*id, count)
+                .map_err(|_| DashboardError::UnsupportedRecord)?;
+            let demands = review
+                .piece_demands_with_packs(&packs)
+                .map_err(|_| DashboardError::UnsupportedRecord)?;
+            for (index, demand) in demands.into_iter().enumerate() {
+                let quantity =
+                    PacketRatio::new(u128::from(demand.pieces()), u128::from(demand.pack().get()));
+                let amount = if let Some(line) = review.draft.lines().get(index) {
+                    let price = match &review.checkout {
+                        Some(terms) => {
+                            let terms = terms
+                                .lines
+                                .get(index)
+                                .ok_or(DashboardError::UnsupportedRecord)?;
+                            match terms.unit {
+                                SaleUnit::Case => terms.product.case_price,
+                                SaleUnit::Piece => terms.product.piece_price,
+                            }
+                        }
+                        None => *review
+                            .prices
+                            .get(index)
+                            .ok_or(DashboardError::UnsupportedRecord)?,
+                    };
+                    price
+                        .minor_units()
+                        .checked_mul(i64::from(line.quantity().get()))
+                        .ok_or(DashboardError::Overflow)?
+                } else {
+                    0
+                };
+                out.exact_packets = out
+                    .exact_packets
+                    .add(quantity)
+                    .map_err(|_| DashboardError::Overflow)?;
                 let item = self
                     .catalog
-                    .item_name(line.product_id())
+                    .item_name(demand.product())
                     .unwrap_or_default()
                     .to_owned();
                 match out.products.iter_mut().find(|row| row.0 == item) {
                     Some(row) => {
-                        row.1 += u64::from(quantity);
+                        row.1 = row.1.add(quantity).map_err(|_| DashboardError::Overflow)?;
                         row.2 = row.2.saturating_add(amount);
                     }
-                    None => out.products.push((item, u64::from(quantity), amount)),
+                    None => out.products.push((item, quantity, amount)),
                 }
             }
         }
+        out.packets =
+            u64::try_from(out.exact_packets.numerator() / out.exact_packets.denominator())
+                .map_err(|_| DashboardError::Overflow)?;
         Ok(out)
     }
 

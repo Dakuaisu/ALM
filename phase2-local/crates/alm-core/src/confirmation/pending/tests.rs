@@ -24,6 +24,16 @@ fn checkout_snapshot_rejects_invalid_unit_and_zero_pack() {
 }
 
 #[test]
+fn fractional_checkout_snapshot_uses_new_version_and_round_trips() {
+    let base = hex("3|43|2|3|125|2,61,62|1,12|100");
+    let snapshot = format!("11|{base}|13|0,5,17,150");
+    let review = decode(&snapshot).unwrap();
+    assert_eq!(review.amounts().unwrap().exact_packets.numerator(), 12);
+    assert_eq!(review.amounts().unwrap().exact_packets.denominator(), 5);
+    assert_eq!(encode(&review), snapshot);
+}
+
+#[test]
 fn snapshot_round_trips_customer_variants_and_ordered_lines() {
     for customer in [
         DraftCustomer::Unassigned,

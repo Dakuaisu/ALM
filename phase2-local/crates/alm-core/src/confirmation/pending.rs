@@ -199,7 +199,7 @@ fn encode_undated(review: &Review) -> String {
     };
     match &review.checkout {
         None => base,
-        Some(terms) => checkout_snapshot::encode(&base, terms),
+        Some(terms) => checkout_snapshot::encode(&base, terms, review),
     }
 }
 
@@ -230,7 +230,7 @@ pub fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
 
 fn decode_undated(snapshot: &str) -> Result<Review, InvalidStoredText> {
     let invalid = || InvalidStoredText;
-    if snapshot.starts_with("4|") {
+    if snapshot.starts_with("4|") || snapshot.starts_with("11|") {
         return checkout_snapshot::decode(snapshot);
     }
     if snapshot.starts_with("5|") {

@@ -25,12 +25,16 @@ impl Catalog {
             .products
             .get_mut(&id.value())
             .ok_or(ConfirmationError::InvalidDraft)?;
+        let pieces = quantity
+            .checked_mul(product.pack.get())
+            .ok_or(ConfirmationError::Overflow)?;
         product.stock = product
             .stock
-            .checked_add(quantity)
+            .checked_add(pieces)
             .ok_or(ConfirmationError::Overflow)?;
         product.lots.push(Lot {
-            remaining: quantity,
+            remaining: pieces,
+            pack: product.pack,
             unit_cost: Some(rate.minor_units()),
             date: Some(date),
         });
@@ -42,7 +46,7 @@ impl Catalog {
         let mut lots: Vec<_> = self.products[&id.value()]
             .lots
             .iter()
-            .filter_map(|lot| Some((lot.date?, lot.remaining, lot.unit_cost?)))
+            .filter_map(|lot| Some((lot.date?, lot.remaining / lot.pack.get(), lot.unit_cost?)))
             .collect();
         lots.sort_by_key(|lot| lot.0.parts());
         lots

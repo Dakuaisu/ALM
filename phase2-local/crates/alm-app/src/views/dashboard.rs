@@ -9,7 +9,8 @@ use alm_core::confirmation::{ConfirmationFixture, DashboardError, DashboardPerio
 use alm_core::{BillDate, Role};
 
 use super::{denied, money_r};
-use crate::gst_print::{esc, indian_digits};
+use crate::gst_print::esc;
+use crate::quantity_display::packet_ratio;
 use crate::refusal;
 
 mod charts;
@@ -79,7 +80,7 @@ pub fn dashboard_screen(
         money_r(cur.sales),
         chip(insights.sales_delta),
         cur.bill_count,
-        indian_digits(insights.packets),
+        packet_ratio(insights.exact_packets),
         money_r(insights.average),
         money_r(dashboard.prior.sales),
         cur.window.start.display(),
@@ -112,8 +113,8 @@ pub fn dashboard_screen(
     );
     html += &stat_with(
         "Packets Sold",
-        &format!("{} pkt", indian_digits(insights.packets)),
-        &format!("whole cases billed · {label}"),
+        &format!("{} pkt", packet_ratio(insights.exact_packets)),
+        &format!("packets billed · {label}"),
         &chip(insights.packets_delta),
     );
     let mix = insights.pay_mix.as_ref().map_or_else(
@@ -135,7 +136,7 @@ pub fn dashboard_screen(
             html,
             r#"<div style="margin-bottom:11px"><div class="row" style="justify-content:space-between;margin-bottom:4px"><span>{}</span><span class="muted">{} pkt · <span class="priv">{}</span></span></div><div class="minibar"><span style="width:{}%"></span></div></div>"#,
             esc(&row.item),
-            indian_digits(row.packets),
+            packet_ratio(row.exact_packets),
             money_r(row.amount),
             row.bar_percent
         );

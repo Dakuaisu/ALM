@@ -5,7 +5,7 @@ use alm_core::confirmation::{GstBillInvoice, GstJurisdiction};
 mod format;
 mod parts;
 
-pub(crate) use format::indian_digits;
+pub(crate) use crate::quantity_display::indian_digits;
 use format::rupees_words;
 pub use format::{esc, inr};
 use parts::{header, hsn_row, row, tax_rows};

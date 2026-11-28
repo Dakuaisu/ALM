@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 
 use super::*;
-use alm_core::confirmation::{CheckoutAmounts, CrateTemplate, CrateTemplateError, ProductTerms};
+use alm_core::confirmation::{CrateTemplate, CrateTemplateError, ProductTerms};
 use alm_core::{
     CrateComponent, DraftCustomer, DraftCustomerId, DraftLine, ProvisionalDraft, SaleUnit,
 };
@@ -122,14 +122,22 @@ fn l10_01_template_sale_survives_template_edit_delete_and_pending_reopen() {
             DraftLine::new(CASE, qty(6))
         ])
     );
+    let amounts = review.amounts().unwrap();
     assert_eq!(
-        review.amounts().unwrap(),
-        CheckoutAmounts {
-            packets: 9,
-            subtotal: rupees(500),
-            loading: rupees(0),
-            total: rupees(500)
-        }
+        (
+            amounts.packets,
+            amounts.subtotal,
+            amounts.loading,
+            amounts.total
+        ),
+        (9, rupees(500), rupees(0), rupees(500))
+    );
+    assert_eq!(
+        (
+            amounts.exact_packets.numerator(),
+            amounts.exact_packets.denominator()
+        ),
+        (9, 1)
     );
     let receipt = reopened
         .session(OWNER)

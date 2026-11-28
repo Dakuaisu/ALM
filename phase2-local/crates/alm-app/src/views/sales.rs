@@ -2,12 +2,17 @@
 use std::fmt::Write as _;
 
 use alm_core::confirmation::owner_billing::BalanceSide;
-use alm_core::confirmation::{ConfirmationError, SalesPeriod};
+use alm_core::confirmation::{ConfirmationError, ConfirmationFixture, PacketRatio, SalesPeriod};
 use alm_core::projection::ProjectionSnapshot;
 use alm_core::{BillDate, Role};
 
 use super::{denied, money_r};
-use crate::gst_print::{esc, indian_digits};
+use crate::gst_print::esc;
+use crate::quantity_display::{indian_digits, packet_ratio};
+
+#[cfg(test)]
+#[path = "sales_test.rs"]
+mod tests;
 
 #[derive(serde::Deserialize)]
 pub struct SalesFilter {
@@ -58,8 +63,29 @@ impl Default for Filter {
     }
 }
 
+#[cfg(test)]
 pub fn sales_screen(
     projected: &ProjectionSnapshot,
+    role: Role,
+    filter: &Filter,
+    today: BillDate,
+) -> Result<String, ConfirmationError> {
+    sales_screen_inner(projected, None, role, filter, today)
+}
+
+pub fn sales_screen_with_inventory(
+    projected: &ProjectionSnapshot,
+    fixture: &ConfirmationFixture,
+    role: Role,
+    filter: &Filter,
+    today: BillDate,
+) -> Result<String, ConfirmationError> {
+    sales_screen_inner(projected, Some(fixture), role, filter, today)
+}
+
+fn sales_screen_inner(
+    projected: &ProjectionSnapshot,
+    fixture: Option<&ConfirmationFixture>,
     role: Role,
     filter: &Filter,
     today: BillDate,
@@ -82,6 +108,19 @@ pub fn sales_screen(
         money_r(history.receipt_paid)
     );
     let profit = history.profit.map_or_else(|| "Unavailable".into(), money_r);
+    let exact_total = match fixture {
+        Some(fixture) => {
+            let mut total = Some(PacketRatio::ZERO);
+            for row in history.rows.iter().filter(|row| !row.cancelled) {
+                total = match (total, fixture.sale_packet_quantity(role, row.draft_id)?) {
+                    (Some(total), Some(quantity)) => Some(total.checked_add(quantity)?),
+                    _ => None,
+                };
+            }
+            total.map_or_else(|| "—".to_owned(), packet_ratio)
+        }
+        None => indian_digits(u64::from(history.packets)),
+    };
     html += r#"<div class="kpis" style="margin-bottom:14px">"#;
     for (class, label, value, sub) in [
         ("b", "Bills", bills.to_string(), note.as_str()),
@@ -89,7 +128,7 @@ pub fn sales_screen(
         (
             "a",
             "Packets Sold",
-            format!("{} pkt", indian_digits(u64::from(history.packets))),
+            format!("{} pkt", exact_total),
             "in view",
         ),
         (
@@ -155,7 +194,12 @@ pub fn sales_screen(
             row.invoice,
             esc(&row.customer),
             row.lines,
-            row.packets,
+            match fixture {
+                Some(fixture) => fixture
+                    .sale_packet_quantity(role, row.draft_id)?
+                    .map_or_else(|| "—".to_owned(), packet_ratio),
+                None => indian_digits(u64::from(row.packets)),
+            },
             money_r(row.total)
         );
     }

@@ -7,7 +7,8 @@ use alm_core::Role;
 use alm_core::confirmation::{ConfirmationFixture, ProductEntry, ProductEntryError, StockStatus};
 
 use super::{denied, money_r};
-use crate::gst_print::{esc, indian_digits};
+use crate::gst_print::esc;
+use crate::quantity_display::stock_label;
 
 #[derive(Clone, Debug, Default)]
 pub struct ProductsState {
@@ -64,7 +65,7 @@ pub fn products_screen(
             money_r(row.buy),
             money_r(row.sell),
             row.margin_percent.as_deref().unwrap_or("—"),
-            indian_digits(u64::from(row.on_hand)),
+            stock_label(u64::from(row.stock.pieces), row.stock.pack.into()),
             row.product,
             esc(&row.item)
         );

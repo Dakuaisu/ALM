@@ -2,6 +2,7 @@ use std::num::NonZeroU32;
 
 use crate::{DraftLine, ProductId, SaleUnit};
 
+use super::PacketRatio;
 use super::{
     CheckoutAmounts, CheckoutTerms, ConfirmationError, ConfirmationFixture, DraftId, Money,
     ProposedPayment, Review,
@@ -71,14 +72,50 @@ impl Review {
     }
 
     /// The crate rows' packets and amounts (`linePackets`, `lineAmt`): rate times crates.
-    pub(in crate::confirmation) fn crate_totals(&self) -> Result<(u32, i64), ConfirmationError> {
-        let Some(demands) = self.crate_packet_demands()? else {
-            return Ok((0, 0));
-        };
-        let packets = demands.iter().try_fold(0_u32, |sum, demand| {
-            sum.checked_add(demand.quantity().get())
-                .ok_or(ConfirmationError::Overflow)
-        })?;
+    pub(in crate::confirmation) fn crate_totals(
+        &self,
+    ) -> Result<(PacketRatio, i64), ConfirmationError> {
+        if self.draft.crate_rows().is_empty() {
+            return Ok((PacketRatio::ZERO, 0));
+        }
+        let packs = self
+            .crate_packs
+            .as_deref()
+            .ok_or(ConfirmationError::InvalidDraft)?;
+        let count = self
+            .draft
+            .crate_rows()
+            .iter()
+            .map(|row| row.components().len())
+            .sum::<usize>();
+        if count != packs.len()
+            || self
+                .draft
+                .crate_rows()
+                .iter()
+                .any(|row| row.components().is_empty())
+        {
+            return Err(ConfirmationError::InvalidDraft);
+        }
+        let mut packets = PacketRatio::ZERO;
+        for ((row, component), pack) in self
+            .draft
+            .crate_rows()
+            .iter()
+            .flat_map(|row| {
+                row.components()
+                    .iter()
+                    .map(move |component| (row, component))
+            })
+            .zip(packs)
+        {
+            let numerator = u128::from(row.quantity().get()) * u128::from(component.quantity.get());
+            let denominator = match component.unit {
+                SaleUnit::Piece => pack.get(),
+                SaleUnit::Case => 1,
+            };
+            packets = packets.add(PacketRatio::new(numerator, u128::from(denominator)))?;
+        }
         let mut subtotal = 0_i64;
         for (index, row) in self.draft.crate_rows().iter().enumerate() {
             subtotal = self
@@ -191,18 +228,14 @@ impl ConfirmationFixture {
     fn component_pack(
         &self,
         product: ProductId,
-        unit: SaleUnit,
+        _unit: SaleUnit,
     ) -> Result<NonZeroU32, ConfirmationError> {
         if self.catalog.stock(product).is_none() {
             return Err(ConfirmationError::InvalidDraft);
         }
-        // `linePackets`: pieces per packet are the product's `packetQty || 1`.
-        Ok(match unit {
-            SaleUnit::Case => NonZeroU32::MIN,
-            SaleUnit::Piece => self
-                .checkout_products
-                .get(&product.value())
-                .map_or(NonZeroU32::MIN, |terms| terms.pack),
-        })
+        Ok(self
+            .checkout_products
+            .get(&product.value())
+            .map_or(NonZeroU32::MIN, |terms| terms.pack))
     }
 }

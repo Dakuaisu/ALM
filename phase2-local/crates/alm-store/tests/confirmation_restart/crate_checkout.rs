@@ -1,5 +1,5 @@
 use super::*;
-use alm_core::confirmation::{CheckoutAmounts, ProductTerms, Review};
+use alm_core::confirmation::{ProductTerms, Review};
 use alm_core::{
     CrateComponent, CrateRow, DraftCustomer, DraftCustomerId, DraftLine, ProvisionalDraft, SaleUnit,
 };
@@ -128,14 +128,22 @@ fn sole_crate_persists_and_posts_once_after_lost_response() {
         review.crate_packet_demands().unwrap().unwrap(),
         vec![DraftLine::new(PIECE, qty(3)), DraftLine::new(CASE, qty(4))]
     );
+    let amounts = review.amounts().unwrap();
     assert_eq!(
-        review.amounts().unwrap(),
-        CheckoutAmounts {
-            packets: 7,
-            subtotal: money(900),
-            loading: money(91),
-            total: money(991),
-        }
+        (
+            amounts.packets,
+            amounts.subtotal,
+            amounts.loading,
+            amounts.total
+        ),
+        (7, money(900), money(91), money(991))
+    );
+    assert_eq!(
+        (
+            amounts.exact_packets.numerator(),
+            amounts.exact_packets.denominator()
+        ),
+        (7, 1)
     );
     let approved = OwnerRequest {
         id: REQUEST,

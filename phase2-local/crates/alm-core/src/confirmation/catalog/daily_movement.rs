@@ -117,6 +117,8 @@ impl ConfirmationFixture {
             }
         }
         // Cancellation preserves the allocation records for undo, so use the live lifecycle.
+        let mut dispatches =
+            BTreeMap::<(u64, bool), (BillDate, super::piece_accounting::CostFraction)>::new();
         for (&id, (review, _, _)) in &self.current_sales {
             if self
                 .lifecycle
@@ -129,12 +131,45 @@ impl ConfirmationFixture {
                 .draft
                 .bill_date()
                 .ok_or(DailyMovementError::MissingSaleDate)?;
+            if date.parts() > day.parts() {
+                continue;
+            }
             let sale = id;
             let keys = (sale, 0, 0, 0)..=(sale, usize::MAX, u64::MAX, usize::MAX);
-            for (&(_, _, product, _), &(packets, _)) in self.catalog.allocations.records.range(keys)
+            let mut lines = BTreeMap::<(usize, u64), u32>::new();
+            for (&(_, line, product, _), &(pieces, _)) in
+                self.catalog.allocations.records.range(keys)
             {
-                register.record(product, (date, Movement::Dispatch(packets)))?;
+                let count = lines.entry((line, product)).or_default();
+                *count = count
+                    .checked_add(pieces)
+                    .ok_or(DailyMovementError::Overflow)?;
             }
+            for ((line, product), pieces) in lines {
+                let pack = self
+                    .catalog
+                    .allocations
+                    .packs
+                    .get(&(sale, line))
+                    .copied()
+                    .unwrap_or(std::num::NonZeroU32::MIN);
+                let entry = dispatches
+                    .entry((product, date.parts() == day.parts()))
+                    .or_insert_with(|| (date, super::piece_accounting::CostFraction::zero()));
+                entry
+                    .1
+                    .add(1, pieces, pack)
+                    .map_err(|_| DailyMovementError::Overflow)?;
+            }
+        }
+        for ((product, _), (date, pieces)) in dispatches {
+            register.record(
+                product,
+                (
+                    date,
+                    Movement::Dispatch(pieces.whole().map_err(|_| DailyMovementError::Overflow)?),
+                ),
+            )?;
         }
         let mut rows = Vec::new();
         for (&id, product) in &self.catalog.products {

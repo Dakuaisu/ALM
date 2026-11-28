@@ -42,6 +42,6 @@ pub(super) fn assert_unrepresentable_inputs() {
     assert!((fractional_minor - 62.5_f64).abs() < 1e-9);
     assert!((subminor_rate - 112.5_f64).abs() < 1e-9);
     println!(
-        "L10-01 source-only limits: each half-packet demand costs {fractional_minor} minor; Rust rejects it even if both sum to one packet. A source receipt rate of ₹1.125 ({subminor_rate} minor) cannot be an integer Money input."
+        "L10-01 source arithmetic: each half-packet demand costs {fractional_minor} minor. A source receipt rate of ₹1.125 ({subminor_rate} minor) cannot be an integer Money input."
     );
 }

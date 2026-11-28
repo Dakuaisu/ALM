@@ -49,7 +49,9 @@ pub use receipt::{receipt_customer_options, receipt_screen};
 pub use reorder::reorder_screen;
 pub use reports::reports_screen;
 pub use sale_edit::sale_edit_form;
-pub use sales::{Filter, SalesFilter, sales_screen};
+#[cfg(test)]
+pub use sales::sales_screen;
+pub use sales::{Filter, SalesFilter, sales_screen_with_inventory};
 pub use settings::{SettingsView, settings_screen};
 pub use stock::{StockState, stock_screen};
 pub use suppliers::suppliers_screen;

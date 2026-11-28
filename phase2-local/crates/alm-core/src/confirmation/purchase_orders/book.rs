@@ -5,11 +5,13 @@ use super::receiving::PurchaseCost;
 use super::supplier_prices::SupplierQuotes;
 use super::{
     PurchaseBook, PurchaseLine, PurchaseOrder, PurchaseOrderId, PurchaseProduct, PurchaseReceipt,
-    PurchaseSupplierId, SavedPurchaseLine, SavedPurchaseSupplier,
+    PurchaseSupplierId, ReceiptInventory, SavedPurchaseLine, SavedPurchaseSupplier,
 };
 use crate::ProductId;
 use crate::confirmation::ConfirmationError;
-use crate::projection::book::{BookOrder, BookOrderLine, BookOrderReceipt, BookPurchasing};
+use crate::projection::book::{
+    BookOrder, BookOrderLine, BookOrderReceipt, BookPurchasing, BookReceiptInventory,
+};
 
 fn index(value: usize) -> Result<u64, ConfirmationError> {
     u64::try_from(value).map_err(|_| ConfirmationError::Overflow)
@@ -75,10 +77,24 @@ impl PurchaseBook {
                                 receipts: l
                                     .receipts
                                     .iter()
-                                    .map(|r| BookOrderReceipt {
+                                    .enumerate()
+                                    .map(|(index, r)| BookOrderReceipt {
                                         date: r.date,
                                         quantity: r.quantity.get(),
                                         rate: r.rate,
+                                        inventory: l.receipt_inventory(index).map(|inventory| {
+                                            match inventory {
+                                                ReceiptInventory::Unmatched => {
+                                                    BookReceiptInventory::Unmatched
+                                                }
+                                                ReceiptInventory::Applied(product, pack) => {
+                                                    BookReceiptInventory::Applied {
+                                                        product: product.value(),
+                                                        pack_size: pack.get(),
+                                                    }
+                                                }
+                                            }
+                                        }),
                                     })
                                     .collect(),
                             })
@@ -145,6 +161,26 @@ impl PurchaseBook {
                                                 quantity: positive(r.quantity)?,
                                                 rate: r.rate,
                                             })
+                                        })
+                                        .collect::<Result<_, ConfirmationError>>()?,
+                                    receipt_inventory: l
+                                        .receipts
+                                        .iter()
+                                        .map(|r| {
+                                            r.inventory
+                                                .map(|inventory| match inventory {
+                                                    BookReceiptInventory::Unmatched => {
+                                                        Ok(ReceiptInventory::Unmatched)
+                                                    }
+                                                    BookReceiptInventory::Applied {
+                                                        product,
+                                                        pack_size,
+                                                    } => Ok(ReceiptInventory::Applied(
+                                                        ProductId::new(product),
+                                                        positive(pack_size)?,
+                                                    )),
+                                                })
+                                                .transpose()
                                         })
                                         .collect::<Result<_, ConfirmationError>>()?,
                                 })

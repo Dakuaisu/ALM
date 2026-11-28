@@ -1,6 +1,6 @@
 use super::{
     BillDate, ConfirmationFixture, Money, ProductId, PurchaseError, PurchaseOrderId,
-    PurchaseReceipt, Role, owner,
+    PurchaseReceipt, ReceiptInventory, Role, owner,
 };
 use std::num::NonZeroU32;
 
@@ -97,7 +97,13 @@ impl ConfirmationFixture {
                         .iter()
                         .position(|p| p.item == line.line.item)
                 });
+            let mut inventory = ReceiptInventory::Unmatched;
             if let Some(product) = product_index.map(|index| &mut purchases.products[index]) {
+                let pack = self
+                    .product_stock_quantity(request.role, product.id)
+                    .ok_or(PurchaseError::InvalidReceipt)?
+                    .pack;
+                inventory = ReceiptInventory::Applied(product.id, pack);
                 let before = catalog
                     .stock(product.id)
                     .ok_or(PurchaseError::InvalidReceipt)?;
@@ -162,6 +168,8 @@ impl ConfirmationFixture {
                 .received
                 .checked_add(quantity.get())
                 .ok_or(PurchaseError::ReceiptOverflow)?;
+            line.receipt_inventory.resize(line.receipts.len(), None);
+            line.receipt_inventory.push(Some(inventory));
             line.receipts.push(PurchaseReceipt {
                 date: request.date.unwrap_or(request.today),
                 quantity,

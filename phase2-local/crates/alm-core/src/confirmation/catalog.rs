@@ -1,13 +1,18 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 use super::{ConfirmationError, DraftId, Money, ProductId, ProvisionalDraft, Review};
 
 mod book;
 mod cancellation;
 mod daily_movement;
+mod daily_piece_movement;
 mod edit;
 mod line_edit;
 mod physical_count;
+mod piece_accounting;
+#[cfg(feature = "demo-fixture")]
+use piece_accounting::default_pack;
 mod receiving;
 
 mod pricing;
@@ -22,10 +27,12 @@ mod stock_lots;
 mod lot_layer_replay;
 
 pub use daily_movement::{DailyMovementError, DailyMovementRow};
+pub use daily_piece_movement::{DailyPieceMovementRow, PieceMovementError};
 use physical_count::PhysicalCountState;
 pub use physical_count::{
     PhysicalCount, PhysicalCountError, PhysicalCountInput, StockCountMovement, StockCountReason,
 };
+pub use piece_accounting::StockQuantity;
 pub use pricing::{ProductPriceInput, ProductPricing};
 use product_entry::ProductDetails;
 pub use product_entry::{ProductEntry, ProductEntryError, ProductTaxOverrides, ResolvedProductTax};
@@ -39,6 +46,8 @@ pub use stock_lots::{StockLotRow, StockLots, StockLotsError};
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 struct Product {
     stock: u32,
+    #[cfg_attr(feature = "demo-fixture", serde(default = "default_pack"))]
+    pack: NonZeroU32,
     seeded_opening: u32,
     pricing: ProductPricing,
     details: Option<ProductDetails>,
@@ -54,11 +63,13 @@ impl Product {
     fn new(stock: u32, pricing: ProductPricing) -> Self {
         Self {
             stock,
+            pack: NonZeroU32::MIN,
             seeded_opening: stock,
             pricing,
             details: None,
             lots: vec![Lot {
                 remaining: stock,
+                pack: NonZeroU32::MIN,
                 unit_cost: None,
                 date: None,
             }],
@@ -79,6 +90,8 @@ impl Product {
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 struct Lot {
     remaining: u32,
+    #[cfg_attr(feature = "demo-fixture", serde(default = "default_pack"))]
+    pack: NonZeroU32,
     unit_cost: Option<i64>,
     date: Option<crate::BillDate>,
 }
@@ -92,6 +105,16 @@ struct AllocationState {
         serde(with = "crate::confirmation::serde_pairs::pairs")
     )]
     records: BTreeMap<(DraftId, usize, u64, usize), Allocation>,
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(default, with = "crate::confirmation::serde_pairs::pairs")
+    )]
+    packs: BTreeMap<(DraftId, usize), NonZeroU32>,
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(default, with = "crate::confirmation::serde_pairs::pairs")
+    )]
+    line_bases: BTreeMap<(DraftId, usize), (i128, i128, u32)>,
     sale_costs: BTreeMap<DraftId, Option<i64>>,
     /// Per-line unit cost frozen by the first in-place edit (`costAtSale`), in paise.
     #[cfg_attr(
@@ -102,11 +125,15 @@ struct AllocationState {
 }
 
 type Allocation = (u32, Option<i64>);
+type LineCostBasis = (i128, i128, u32);
+type SaleLine = (DraftId, usize);
 
 /// A bill's checked stock and lot moves, applied by [`Catalog::commit_sale`].
 pub(super) struct StagedSale {
     products: BTreeMap<u64, Product>,
     records: Vec<((DraftId, usize, u64, usize), Allocation)>,
+    packs: Vec<((DraftId, usize), NonZeroU32)>,
+    line_bases: Vec<(SaleLine, LineCostBasis)>,
     sale: DraftId,
     cost: Option<i64>,
 }
@@ -123,12 +150,15 @@ pub struct Catalog {
 impl Catalog {
     pub(super) fn dead_stock_catalog(
         &self,
-    ) -> impl Iterator<Item = (ProductId, u32, Option<&str>, Money)> + '_ {
+    ) -> impl Iterator<Item = (ProductId, StockQuantity, Option<&str>, Money)> + '_ {
         self.product_order.iter().filter_map(|&id| {
             let product = self.products.get(&id.value())?;
             Some((
                 id,
-                product.stock,
+                StockQuantity {
+                    pieces: product.stock,
+                    pack: product.pack,
+                },
                 product.item_name(),
                 product.pricing.buy(),
             ))
@@ -144,6 +174,8 @@ impl Catalog {
             product_order: vec![id],
             allocations: AllocationState {
                 records: BTreeMap::new(),
+                packs: BTreeMap::new(),
+                line_bases: BTreeMap::new(),
                 sale_costs: BTreeMap::new(),
                 line_units: BTreeMap::new(),
             },
@@ -178,7 +210,7 @@ impl Catalog {
     }
 
     pub(super) fn stock(&self, id: ProductId) -> Option<u32> {
-        self.products.get(&id.value()).map(|product| product.stock)
+        self.products.get(&id.value()).map(Product::packets)
     }
 
     pub(super) fn sell_rate(&self, id: ProductId) -> Option<Money> {
@@ -230,27 +262,50 @@ impl Catalog {
     ) -> Result<(StagedSale, u32, i64), ConfirmationError> {
         let mut products = self.products.clone();
         let mut records = Vec::new();
+        let mut line_bases = Vec::new();
         let amounts = review.amounts()?;
         let mut sale_cost = 0_i64;
         let mut cost_known = true;
-        // Ordinary lines first, then every crate component as its own demand (OPEN-010).
-        let ordinary = review.draft.lines().len();
-        let crate_demands = review.crate_packet_demands()?.unwrap_or_default();
-        let lines = review.draft.lines().iter().chain(&crate_demands);
-        for (line_index, line) in lines.enumerate() {
-            let packets = if line_index < ordinary {
-                review.line_values(line_index)?.0
-            } else {
-                line.quantity().get()
+        let mut packs = Vec::new();
+        for (index, line) in review.draft.lines().iter().enumerate() {
+            let pack = match &review.checkout {
+                Some(checkout) => {
+                    checkout
+                        .lines
+                        .get(index)
+                        .ok_or(ConfirmationError::InvalidDraft)?
+                        .product
+                        .pack
+                }
+                None => {
+                    products
+                        .get(&line.product_id().value())
+                        .ok_or(ConfirmationError::InvalidDraft)?
+                        .pack
+                }
             };
+            packs.push(pack);
+        }
+        if !review.draft.crate_rows().is_empty() {
+            packs.extend_from_slice(
+                review
+                    .crate_packs
+                    .as_deref()
+                    .ok_or(ConfirmationError::InvalidDraft)?,
+            );
+        }
+        let demands = review.piece_demands_with_packs(&packs)?;
+        for (line_index, line) in demands.iter().enumerate() {
+            let mut line_cost = piece_accounting::CostFraction::zero();
+            let mut line_known = true;
             let product = products
-                .get_mut(&line.product_id().value())
+                .get_mut(&line.product().value())
                 .ok_or(ConfirmationError::InvalidDraft)?;
             product.stock = product
                 .stock
-                .checked_sub(packets)
+                .checked_sub(line.pieces())
                 .ok_or(ConfirmationError::InsufficientStock)?;
-            let mut remaining = packets;
+            let mut remaining = line.pieces();
             for lot_index in product.fifo_lot_indices() {
                 let lot = &mut product.lots[lot_index];
                 let taken = remaining.min(lot.remaining);
@@ -259,16 +314,13 @@ impl Catalog {
                 }
                 let cost = match lot.unit_cost {
                     Some(unit_cost) => {
-                        let cost = unit_cost
-                            .checked_mul(i64::from(taken))
-                            .ok_or(ConfirmationError::Overflow)?;
-                        sale_cost = sale_cost
-                            .checked_add(cost)
-                            .ok_or(ConfirmationError::Overflow)?;
+                        let cost = piece_accounting::piece_cost(unit_cost, taken, lot.pack)?;
+                        line_cost.add(unit_cost, taken, lot.pack)?;
                         Some(cost)
                     }
                     None => {
                         cost_known = false;
+                        line_known = false;
                         None
                     }
                 };
@@ -283,7 +335,7 @@ impl Catalog {
                     (
                         review.draft.id(),
                         line_index,
-                        line.product_id().value(),
+                        line.product().value(),
                         lot_index,
                     ),
                     (taken, cost),
@@ -295,11 +347,26 @@ impl Catalog {
             if remaining != 0 {
                 return Err(ConfirmationError::InsufficientStock);
             }
+            if line_known {
+                sale_cost = sale_cost
+                    .checked_add(line_cost.rounded()?)
+                    .ok_or(ConfirmationError::Overflow)?;
+                line_bases.push((
+                    (review.draft.id(), line_index),
+                    line_cost.basis(line.pieces()),
+                ));
+            }
         }
         Ok((
             StagedSale {
                 products,
                 records,
+                line_bases,
+                packs: demands
+                    .iter()
+                    .enumerate()
+                    .map(|(line, demand)| ((review.draft.id(), line), demand.pack()))
+                    .collect(),
                 sale: review.draft.id(),
                 cost: cost_known.then_some(sale_cost),
             },
@@ -312,6 +379,8 @@ impl Catalog {
     pub(super) fn commit_sale(&mut self, staged: StagedSale) {
         self.products = staged.products;
         self.allocations.records.extend(staged.records);
+        self.allocations.packs.extend(staged.packs);
+        self.allocations.line_bases.extend(staged.line_bases);
         self.allocations.sale_costs.insert(staged.sale, staged.cost);
     }
 
@@ -328,6 +397,11 @@ impl Catalog {
         id: ProductId,
         lots: &[(u32, Money)],
     ) -> Result<(), ConfirmationError> {
+        let pack = self
+            .products
+            .get(&id.value())
+            .ok_or(ConfirmationError::InvalidDraft)?
+            .pack;
         let mut stock = 0_u32;
         let mut ordered = Vec::new();
         for &(quantity, cost) in lots {
@@ -339,7 +413,10 @@ impl Catalog {
                 .checked_add(quantity)
                 .ok_or(ConfirmationError::Overflow)?;
             ordered.push(Lot {
-                remaining: quantity,
+                remaining: quantity
+                    .checked_mul(pack.get())
+                    .ok_or(ConfirmationError::Overflow)?,
+                pack,
                 unit_cost: Some(unit_cost),
                 date: None,
             });
@@ -348,7 +425,9 @@ impl Catalog {
             .products
             .get_mut(&id.value())
             .ok_or(ConfirmationError::InvalidDraft)?;
-        product.stock = stock;
+        product.stock = stock
+            .checked_mul(pack.get())
+            .ok_or(ConfirmationError::Overflow)?;
         product.seeded_opening = stock;
         product.lots = ordered;
         Ok(())
@@ -359,7 +438,7 @@ impl Catalog {
         self.products[&id.value()]
             .lots
             .iter()
-            .map(|lot| lot.remaining)
+            .map(|lot| lot.remaining / lot.pack.get())
             .collect()
     }
 
@@ -369,7 +448,13 @@ impl Catalog {
             .records
             .iter()
             .map(|(&(draft, line, _, lot), &(quantity, cost))| {
-                (draft.value(), line, lot, quantity, cost)
+                let pack = self
+                    .allocations
+                    .packs
+                    .get(&(draft, line))
+                    .copied()
+                    .unwrap_or(NonZeroU32::MIN);
+                (draft.value(), line, lot, quantity / pack.get(), cost)
             })
             .collect()
     }

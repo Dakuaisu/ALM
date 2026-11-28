@@ -66,19 +66,19 @@ impl ConfirmationFixture {
             }
         }
         let mut rows = Vec::new();
-        for (product, on_hand, item, buy_rate) in self.catalog.dead_stock_catalog() {
+        for (product, stock, item, buy_rate) in self.catalog.dead_stock_catalog() {
             let last_sale = dates.get(&product.value()).copied();
-            if on_hand == 0 || last_sale.is_some_and(|date| date.parts() >= cutoff.parts()) {
+            if stock.pieces == 0 || last_sale.is_some_and(|date| date.parts() >= cutoff.parts()) {
                 continue;
             }
-            let value = buy_rate
-                .minor_units()
-                .checked_mul(i64::from(on_hand))
-                .ok_or(ConfirmationError::Overflow)?;
+            let numerator = i128::from(buy_rate.minor_units()) * i128::from(stock.pieces);
+            let pack = i128::from(stock.pack.get());
+            let value = i64::try_from((numerator + pack / 2) / pack)
+                .map_err(|_| ConfirmationError::Overflow)?;
             rows.push(DeadStockRow {
                 product,
                 item: item.map(str::to_owned),
-                on_hand,
+                on_hand: stock.pieces / stock.pack.get(),
                 last_sale,
                 buy_rate,
                 locked_value: Money::from_minor_units(value),

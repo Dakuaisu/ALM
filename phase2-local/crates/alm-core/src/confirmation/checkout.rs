@@ -9,6 +9,8 @@ use crate::ProductId;
 use crate::SaleUnit;
 
 mod crate_checkout;
+mod packet_ratio;
+pub use packet_ratio::PacketRatio;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
@@ -34,7 +36,9 @@ pub struct CheckoutTerms {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CheckoutAmounts {
+    /// Whole packet portion retained for legacy consumers.
     pub packets: u32,
+    pub exact_packets: PacketRatio,
     pub subtotal: Money,
     pub loading: Money,
     pub total: Money,
@@ -56,10 +60,33 @@ impl Review {
     pub fn amounts(&self) -> Result<CheckoutAmounts, ConfirmationError> {
         let (mut packets, mut subtotal) = self.crate_totals()?;
         for (index, line) in self.draft.lines().iter().enumerate() {
-            let (quantity, price) = self.line_values(index)?;
-            packets = packets
-                .checked_add(quantity)
-                .ok_or(ConfirmationError::Overflow)?;
+            let (divisor, price) = match &self.checkout {
+                Some(terms) => match terms
+                    .lines
+                    .get(index)
+                    .ok_or(ConfirmationError::InvalidDraft)?
+                {
+                    LineTerms {
+                        unit: SaleUnit::Piece,
+                        product,
+                    } => (product.pack.get(), product.piece_price),
+                    LineTerms {
+                        unit: SaleUnit::Case,
+                        product,
+                    } => (1, product.case_price),
+                },
+                None => (
+                    1,
+                    *self
+                        .prices
+                        .get(index)
+                        .ok_or(ConfirmationError::InvalidDraft)?,
+                ),
+            };
+            packets = packets.add(PacketRatio::new(
+                u128::from(line.quantity().get()),
+                u128::from(divisor),
+            ))?;
             subtotal = subtotal
                 .checked_add(
                     price
@@ -74,18 +101,17 @@ impl Review {
 
     fn calculate_amounts(
         &self,
-        packets: u32,
+        packets: PacketRatio,
         subtotal: i64,
     ) -> Result<CheckoutAmounts, ConfirmationError> {
         let rate = self.loading_rate().minor_units();
-        let loading = rate
-            .checked_mul(i64::from(packets))
-            .ok_or(ConfirmationError::Overflow)?;
+        let loading = packets.charge(rate)?;
         let total = subtotal
             .checked_add(loading)
             .ok_or(ConfirmationError::Overflow)?;
         Ok(CheckoutAmounts {
-            packets,
+            packets: packets.whole()?,
+            exact_packets: packets,
             subtotal: Money::from_minor_units(subtotal),
             loading: Money::from_minor_units(loading),
             total: Money::from_minor_units(total),
@@ -128,12 +154,30 @@ impl Review {
 }
 
 impl ConfirmationFixture {
+    /// A posted sale's packet quantity using its frozen checkout and crate pack sizes.
+    pub fn sale_packet_quantity(
+        &self,
+        role: Role,
+        id: DraftId,
+    ) -> Result<Option<PacketRatio>, ConfirmationError> {
+        crate::permissions::require(role, crate::permissions::Capability::Sales)
+            .map_err(|_| ConfirmationError::AccessDenied)?;
+        self.current_sales
+            .get(&id)
+            .map(|(review, _, _)| review.amounts().map(|amounts| amounts.exact_packets))
+            .transpose()
+    }
+
     pub fn stock(&self) -> u32 {
         self.catalog.stock(self.product).unwrap_or_default()
     }
 
     pub fn product_stock(&self, product: ProductId) -> Option<u32> {
         self.catalog.stock(product)
+    }
+
+    pub fn product_stock_pieces(&self, product: ProductId) -> Option<u32> {
+        self.catalog.stock_pieces(product)
     }
 
     /// Replaces fixture terms and invalidates all prior reviews, even if the price is unchanged.
@@ -157,6 +201,11 @@ impl ConfirmationFixture {
             .terms_revision
             .checked_add(1)
             .ok_or(ConfirmationError::Overflow)?;
+        let first = !self.checkout_products.contains_key(&product.value());
+        self.catalog.configure_pack(product, terms.pack, first)?;
+        if first {
+            self.purchases.configure_first_pack(product, terms.pack);
+        }
         self.checkout_products.insert(product.value(), terms);
         self.terms_revision = revision;
         Ok(())

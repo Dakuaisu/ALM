@@ -91,8 +91,8 @@ fn add(target: &mut Money, value: Money) -> Result<(), DashboardError> {
 
 impl ConfirmationFixture {
     /// Computes date-only, inclusive dashboard windows from the current fixture.
-    /// Missing dates, payment amounts, receipt modes, and legacy approvals are unsupported;
-    /// checkout and crate records are unsupported rather than guessed. Signed receipts are retained.
+    /// Missing dates, payment amounts, receipt modes, and legacy approvals are unsupported.
+    /// Checkout and crate quantities retain their frozen pack sizes. Signed receipts are retained.
     /// Cancelled records are excluded. Receipt IDs are fixture-local append slots.
     pub fn dashboard(
         &self,
@@ -149,10 +149,7 @@ impl ConfirmationFixture {
             if !window.contains(date) {
                 continue;
             }
-            if ((review.checkout.is_some() || !review.draft.crate_rows().is_empty())
-                && !review.is_named_crate_sale())
-                || matches!(review.payment, ProposedPayment::Legacy)
-            {
+            if matches!(review.payment, ProposedPayment::Legacy) {
                 return Err(DashboardError::UnsupportedRecord);
             }
             let paid = receipt.received.ok_or(DashboardError::UnsupportedRecord)?;

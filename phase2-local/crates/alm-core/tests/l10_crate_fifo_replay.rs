@@ -243,27 +243,40 @@ fn l10_repeated_product_dispatch_uses_dated_fifo_and_reports_allocated_cost() {
 }
 
 #[test]
-fn l10_repeated_components_preserve_fractional_and_shortage_guards() {
-    for (comp, expected) in [
+fn l10_repeated_fractional_components_are_priced_and_shortage_is_refused() {
+    let mut fractional = received_layers();
+    let piece = component(1, SaleUnit::Piece);
+    docket(&mut fractional, [piece, piece]);
+    let review = fractional
+        .review_checkout(OWNER, SALE, &[], money(1000))
+        .unwrap();
+    let amounts = review.amounts().unwrap();
+    assert_eq!(
         (
-            component(1, SaleUnit::Piece),
-            ConfirmationError::InvalidAmount,
+            amounts.exact_packets.numerator(),
+            amounts.exact_packets.denominator()
         ),
-        (
-            component(3, SaleUnit::Case),
-            ConfirmationError::InsufficientStock,
-        ),
-    ] {
-        let mut fixture = received_layers();
-        docket(&mut fixture, [comp, comp]);
-        let lots = fixture.open_stock_lots(OWNER, PRODUCT).unwrap();
-        let outcome = fixture
-            .review_checkout(OWNER, SALE, &[], money(1000))
-            .and_then(|review| fixture.confirm(OWNER, RequestId::new(1), &review));
-        assert_eq!(outcome, Err(expected));
-        assert_eq!(fixture.open_stock_lots(OWNER, PRODUCT).unwrap(), lots);
-        assert_eq!(movement(&fixture, 13), (8, 0, 0, 0, 8));
-        assert_eq!((fixture.posted_count(), fixture.ledger()), (0, money(0)));
-    }
+        (1, 1)
+    );
+    assert_eq!(
+        (amounts.subtotal, amounts.loading, amounts.total),
+        (money(1000), money(0), money(1000))
+    );
+    let receipt = fractional
+        .confirm(OWNER, RequestId::new(1), &review)
+        .unwrap();
+    assert_eq!((receipt.quantity, receipt.total), (1, money(1000)));
+
+    let mut fixture = received_layers();
+    let case = component(3, SaleUnit::Case);
+    docket(&mut fixture, [case, case]);
+    let lots = fixture.open_stock_lots(OWNER, PRODUCT).unwrap();
+    let outcome = fixture
+        .review_checkout(OWNER, SALE, &[], money(1000))
+        .and_then(|review| fixture.confirm(OWNER, RequestId::new(1), &review));
+    assert_eq!(outcome, Err(ConfirmationError::InsufficientStock));
+    assert_eq!(fixture.open_stock_lots(OWNER, PRODUCT).unwrap(), lots);
+    assert_eq!(movement(&fixture, 13), (8, 0, 0, 0, 8));
+    assert_eq!((fixture.posted_count(), fixture.ledger()), (0, money(0)));
     source::assert_unrepresentable_inputs();
 }

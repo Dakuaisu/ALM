@@ -33,6 +33,33 @@ pub enum StockLotsError {
 }
 
 impl ConfirmationFixture {
+    /// Exact remaining quantities in the same FIFO order as `open_stock_lots`.
+    pub fn stock_lot_quantities(
+        &self,
+        role: Role,
+        id: ProductId,
+    ) -> Result<Vec<super::StockQuantity>, StockLotsError> {
+        if role != Role::Owner {
+            return Err(StockLotsError::AccessDenied);
+        }
+        let product = self
+            .catalog
+            .products
+            .get(&id.value())
+            .ok_or(StockLotsError::ProductNotFound)?;
+        Ok(product
+            .fifo_lot_indices()
+            .into_iter()
+            .filter_map(|index| {
+                let lot = &product.lots[index];
+                (lot.remaining > 0).then_some(super::StockQuantity {
+                    pieces: lot.remaining,
+                    pack: lot.pack,
+                })
+            })
+            .collect())
+    }
+
     /// Opens the synthetic Stock Lots projection without changing the fixture.
     ///
     /// # Errors
@@ -53,14 +80,18 @@ impl ConfirmationFixture {
         let mut all_costs_known = true;
         for index in product.fifo_lot_indices() {
             let lot = &product.lots[index];
-            let Some(remaining) = NonZeroU32::new(lot.remaining) else {
+            let Some(pieces) = NonZeroU32::new(lot.remaining) else {
                 continue;
             };
+            let remaining = NonZeroU32::new(pieces.get().div_ceil(lot.pack.get()))
+                .ok_or(StockLotsError::Overflow)?;
             let value = match lot.unit_cost {
                 Some(cost) => {
-                    let value = cost
-                        .checked_mul(i64::from(remaining.get()))
-                        .ok_or(StockLotsError::Overflow)?;
+                    let numerator = i128::from(cost) * i128::from(pieces.get());
+                    let value = i64::try_from(
+                        (numerator + i128::from(lot.pack.get()) / 2) / i128::from(lot.pack.get()),
+                    )
+                    .map_err(|_| StockLotsError::Overflow)?;
                     total = total.checked_add(value).ok_or(StockLotsError::Overflow)?;
                     Some(Money::from_minor_units(value))
                 }
@@ -77,7 +108,7 @@ impl ConfirmationFixture {
             });
         }
         Ok(StockLots {
-            on_hand: product.stock,
+            on_hand: product.packets(),
             rows,
             total_value: all_costs_known.then_some(Money::from_minor_units(total)),
         })

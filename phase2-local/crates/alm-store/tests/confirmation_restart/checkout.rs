@@ -160,16 +160,32 @@ fn late_case_shortage_rolls_back_every_effect() {
 }
 
 #[test]
-fn fractional_packets_are_rejected_and_terms_invalidate_reviews() {
+fn fractional_packets_are_priced_and_terms_invalidate_reviews() {
     let mut fractional = configured(&[(7, Money::from_minor_units(20))], [11, 2]);
-    assert_eq!(
-        fractional.review_checkout(
+    let amounts = fractional
+        .review_checkout(
             Role::Owner,
             DraftId::new(43),
             &[SaleUnit::Piece, SaleUnit::Case],
-            Money::from_minor_units(100)
+            Money::from_minor_units(100),
+        )
+        .unwrap()
+        .amounts()
+        .unwrap();
+    assert_eq!(
+        (
+            amounts.exact_packets.numerator(),
+            amounts.exact_packets.denominator()
         ),
-        Err(ConfirmationError::InvalidAmount)
+        (23, 6)
+    );
+    assert_eq!(
+        (
+            amounts.subtotal.minor_units(),
+            amounts.loading.minor_units(),
+            amounts.total.minor_units()
+        ),
+        (487, 50, 537)
     );
     assert_eq!(
         fractional.review_checkout(
@@ -239,8 +255,9 @@ fn changed_pack_or_unit_prices_reject_the_original_review() {
                 authority.next_invoice(),
                 authority.requests().len()
             ),
-            (7, 0, 0, 0, 1, 0)
+            (42 / terms.pack.get(), 0, 0, 0, 1, 0)
         );
+        assert_eq!(authority.product_stock_pieces(ProductId::new(1)), Some(42));
         assert!(authority.catalog().allocation_snapshot().is_empty());
     }
 }

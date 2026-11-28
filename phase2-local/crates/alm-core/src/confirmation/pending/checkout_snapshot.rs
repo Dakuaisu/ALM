@@ -1,7 +1,7 @@
 use super::{InvalidStoredText, Money, Review, hex, unhex};
 use crate::confirmation::{CheckoutTerms, LineTerms, ProductTerms, SaleUnit};
 
-pub(super) fn encode(base: &str, terms: &CheckoutTerms) -> String {
+pub(super) fn encode(base: &str, terms: &CheckoutTerms, review: &Review) -> String {
     let lines = terms
         .lines
         .iter()
@@ -19,8 +19,21 @@ pub(super) fn encode(base: &str, terms: &CheckoutTerms) -> String {
         })
         .collect::<Vec<_>>()
         .join(";");
+    let fractional = review
+        .draft
+        .lines()
+        .iter()
+        .zip(&terms.lines)
+        .any(|(line, terms)| {
+            terms.unit == SaleUnit::Piece
+                && !line
+                    .quantity()
+                    .get()
+                    .is_multiple_of(terms.product.pack.get())
+        });
     format!(
-        "4|{}|{}|{}",
+        "{}|{}|{}|{}",
+        if fractional { 11 } else { 4 },
         hex(base),
         terms.loading_rate.minor_units(),
         lines
@@ -30,7 +43,7 @@ pub(super) fn encode(base: &str, terms: &CheckoutTerms) -> String {
 pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
     let invalid = || InvalidStoredText;
     let fields: Vec<_> = snapshot.split('|').collect();
-    let [_, base, loading, lines] = fields.as_slice() else {
+    let [version, base, loading, lines] = fields.as_slice() else {
         return Err(invalid());
     };
     let decoded_base = unhex(base)?;
@@ -69,6 +82,22 @@ pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
         })
         .collect::<Result<Vec<_>, InvalidStoredText>>()?;
     if lines.len() != review.draft.lines().len() {
+        return Err(invalid());
+    }
+    if *version == "4"
+        && review
+            .draft
+            .lines()
+            .iter()
+            .zip(&lines)
+            .any(|(line, terms)| {
+                terms.unit == SaleUnit::Piece
+                    && !line
+                        .quantity()
+                        .get()
+                        .is_multiple_of(terms.product.pack.get())
+            })
+    {
         return Err(invalid());
     }
     review.checkout = Some(CheckoutTerms {

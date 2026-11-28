@@ -4,7 +4,7 @@ use super::{
     ActivityRow, BookAllocation, BookCashDay, BookCheckout, BookCrate, BookCrateRow, BookCrates,
     BookCustomer, BookCustomerRef, BookGodownRow, BookLot, BookOrder, BookOrderLine,
     BookOrderReceipt, BookPayment, BookProduct, BookProductDetails, BookPurchasing, BookReceipt,
-    BookSale, BookSaleLine, BookSettings, OwnerBook,
+    BookReceiptInventory, BookSale, BookSaleLine, BookSettings, OwnerBook,
 };
 use crate::confirmation::{GstBill, StockCountMovement, StockCountReason};
 use crate::{BillDate, Money};
@@ -119,12 +119,13 @@ fn encode_product(p: &BookProduct) -> Value {
             "reorder_level": d.reorder_level, "gst_rate": d.gst_rate, "cess": d.cess,
             "hsn": d.hsn})),
         "buy": m(p.buy), "margin": m(p.margin), "sell": m(p.sell), "stock": p.stock,
+        "piece_qty": p.piece_qty, "pack_size": p.pack_size,
         "seeded_opening": p.seeded_opening, "fridge": p.fridge,
-        "lots": p.lots.iter().map(|l| json!([od(l.date), l.remaining, om(l.unit_cost)]))
+        "lots": p.lots.iter().map(|l| json!([od(l.date), l.remaining, om(l.unit_cost), l.piece_qty, l.pack_size]))
             .collect::<Vec<_>>(),
-        "counts": p.counts.iter().map(|c| json!({"date": c.date.to_string(), "from": c.from,
+        "counts": p.counts.iter().enumerate().map(|(i, c)| json!({"date": c.date.to_string(), "from": c.from,
             "to": c.to, "delta": c.delta, "reason": c.reason.map(reason_code),
-            "note": c.note})).collect::<Vec<_>>(),
+            "note": c.note, "pieces": p.count_pieces.get(i).copied().flatten()})).collect::<Vec<_>>(),
     })
 }
 
@@ -148,6 +149,8 @@ fn decode_product(r: &Value) -> R<BookProduct> {
         margin: money(&r["margin"]),
         sell: money(&r["sell"]),
         stock: small(&r["stock"])?,
+        piece_qty: opt_small(&r["piece_qty"])?.unwrap_or(small(&r["stock"])?),
+        pack_size: opt_small(&r["pack_size"])?.unwrap_or(1),
         seeded_opening: small(&r["seeded_opening"])?,
         fridge: small(&r["fridge"])?,
         lots: rows(&r["lots"], |l| {
@@ -155,6 +158,8 @@ fn decode_product(r: &Value) -> R<BookProduct> {
                 date: opt_date(&l[0])?,
                 remaining: small(&l[1])?,
                 unit_cost: opt_money(&l[2]),
+                piece_qty: opt_small(&l[3])?.unwrap_or(small(&l[1])?),
+                pack_size: opt_small(&l[4])?.unwrap_or(1),
             })
         })?,
         counts: rows(&r["counts"], |c| {
@@ -169,6 +174,17 @@ fn decode_product(r: &Value) -> R<BookProduct> {
                 },
                 note: opt_text(&c["note"]),
             })
+        })?,
+        count_pieces: rows(&r["counts"], |c| {
+            if c["pieces"].is_null() {
+                Ok(None)
+            } else {
+                Ok(Some((
+                    small(&c["pieces"][0])?,
+                    small(&c["pieces"][1])?,
+                    small(&c["pieces"][2])?,
+                )))
+            }
         })?,
     })
 }
@@ -208,7 +224,8 @@ fn encode_sale(s: &BookSale) -> Value {
         "cost": om(s.cost),
         "line_units": s.line_units.iter().map(|(l, u)| json!([l, om(*u)])).collect::<Vec<_>>(),
         "allocations": s.allocations.iter().map(|a| json!([a.line, a.product, a.lot,
-            a.quantity, om(a.cost)])).collect::<Vec<_>>(),
+            a.quantity, om(a.cost), a.piece_qty, a.pack_size,
+            a.cost_basis.map(|(n, d, p)| (n.to_string(), d.to_string(), p))])).collect::<Vec<_>>(),
     })
 }
 
@@ -301,6 +318,23 @@ fn decode_sale(r: &Value) -> R<BookSale> {
                 lot: number(&a[2]),
                 quantity: small(&a[3])?,
                 cost: opt_money(&a[4]),
+                piece_qty: opt_small(&a[5])?.unwrap_or(small(&a[3])?),
+                pack_size: opt_small(&a[6])?.unwrap_or(1),
+                cost_basis: if a[7].is_null() {
+                    None
+                } else {
+                    Some((
+                        a[7][0]
+                            .as_str()
+                            .and_then(|v| v.parse().ok())
+                            .ok_or(BookFormatError)?,
+                        a[7][1]
+                            .as_str()
+                            .and_then(|v| v.parse().ok())
+                            .ok_or(BookFormatError)?,
+                        small(&a[7][2])?,
+                    ))
+                },
             })
         })?,
     })
@@ -321,7 +355,11 @@ fn encode_purchasing(p: &BookPurchasing) -> Value {
             "cancelled": o.cancelled, "lines": o.lines.iter().map(|l| json!({"item": l.item,
                 "product": l.product, "ordered": l.ordered, "received": l.received,
                 "closed": l.closed, "rate": m(l.rate), "receipts": l.receipts.iter()
-                    .map(|r| json!([r.date.to_string(), r.quantity, m(r.rate)]))
+                    .map(|r| json!([r.date.to_string(), r.quantity, m(r.rate),
+                        r.inventory.map(|inventory| match inventory {
+                            BookReceiptInventory::Unmatched => json!(false),
+                            BookReceiptInventory::Applied { product, pack_size } => json!([product, pack_size]),
+                        })]))
                     .collect::<Vec<_>>()})).collect::<Vec<_>>()}))
             .collect::<Vec<_>>(),
     })
@@ -362,6 +400,16 @@ fn decode_purchasing(p: &Value) -> R<BookPurchasing> {
                                 date: date(&r[0])?,
                                 quantity: small(&r[1])?,
                                 rate: money(&r[2]),
+                                inventory: if r[3].is_null() {
+                                    None
+                                } else if r[3] == json!(false) {
+                                    Some(BookReceiptInventory::Unmatched)
+                                } else {
+                                    Some(BookReceiptInventory::Applied {
+                                        product: number(&r[3][0]),
+                                        pack_size: small(&r[3][1])?,
+                                    })
+                                },
                             })
                         })?,
                     })
@@ -425,6 +473,45 @@ pub fn to_json(b: &OwnerBook) -> Value {
 pub fn from_json(b: &Value) -> R<OwnerBook> {
     let s = &b["settings"];
     let c = &b["crates"];
+    let checkout_terms: Vec<super::BookCheckoutTerms> = rows(&b["checkout_terms"], |r| {
+        Ok((number(&r[0]), small(&r[1])?, money(&r[2]), money(&r[3])))
+    })?;
+    let mut products = rows(&b["products"], decode_product)?;
+    for (product, raw) in products.iter_mut().zip(list(&b["products"])) {
+        if raw["piece_qty"].is_null() {
+            let pack = checkout_terms
+                .iter()
+                .find(|terms| terms.0 == product.id)
+                .map_or(1, |terms| terms.1);
+            if pack == 0 {
+                return Err(BookFormatError);
+            }
+            product.pack_size = pack;
+            product.piece_qty = product.stock.checked_mul(pack).ok_or(BookFormatError)?;
+            for (lot, row) in product.lots.iter_mut().zip(list(&raw["lots"])) {
+                if row[3].is_null() {
+                    lot.pack_size = pack;
+                    lot.piece_qty = lot.remaining.checked_mul(pack).ok_or(BookFormatError)?;
+                }
+            }
+        }
+    }
+    let mut sales = rows(&b["sales"], decode_sale)?;
+    for (sale, raw) in sales.iter_mut().zip(list(&b["sales"])) {
+        for (allocation, row) in sale.allocations.iter_mut().zip(list(&raw["allocations"])) {
+            if row[5].is_null() {
+                let pack = products
+                    .iter()
+                    .find(|p| p.id == allocation.product)
+                    .map_or(1, |p| p.pack_size);
+                allocation.pack_size = pack;
+                allocation.piece_qty = allocation
+                    .quantity
+                    .checked_mul(pack)
+                    .ok_or(BookFormatError)?;
+            }
+        }
+    }
     Ok(OwnerBook {
         settings: BookSettings {
             default_product: number(&s["default_product"]),
@@ -437,11 +524,9 @@ pub fn from_json(b: &Value) -> R<OwnerBook> {
             received_ledger: money(&s["received_ledger"]),
             next_cash: number(&s["next_cash"]),
         },
-        products: rows(&b["products"], decode_product)?,
-        checkout_terms: rows(&b["checkout_terms"], |r| {
-            Ok((number(&r[0]), small(&r[1])?, money(&r[2]), money(&r[3])))
-        })?,
-        sales: rows(&b["sales"], decode_sale)?,
+        products,
+        checkout_terms,
+        sales,
         receipts: rows(&b["receipts"], |r| {
             Ok(BookReceipt {
                 customer: text(&r["customer"]),
@@ -556,7 +641,7 @@ pub fn manager_json(owner: &Value) -> Value {
                         kept["receipts"] = Value::Array(
                             list(&line["receipts"])
                                 .iter()
-                                .map(|r| json!([r[0], r[1]]))
+                                .map(|r| json!([r[0], r[1], null, r[3]]))
                                 .collect(),
                         );
                         kept

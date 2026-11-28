@@ -25,18 +25,28 @@ fn a_second_crate_row_sits_beside_the_first_until_replaced_or_removed() {
 fn crate_requires_exact_current_authority_approval() {
     let draft = distinct_order();
     let mut configured = authority(false, draft.clone());
-    assert_eq!(
-        configured.review(Role::Owner, ID),
-        Err(ConfirmationError::InvalidDraft)
-    );
-    assert_eq!(
-        configured.review_named(Role::Owner, ID, money(100)),
-        Err(ConfirmationError::InvalidDraft)
-    );
-    assert_eq!(
-        configured.reconnect_review(Role::Owner, draft.clone()),
-        Err(ConfirmationError::InvalidDraft)
-    );
+    for review in [
+        configured.review(Role::Owner, ID).unwrap(),
+        configured
+            .review_named(Role::Owner, ID, money(100))
+            .unwrap(),
+        configured
+            .reconnect_review(Role::Owner, draft.clone())
+            .unwrap(),
+    ] {
+        let amounts = review.amounts().unwrap();
+        assert_eq!(
+            (
+                amounts.exact_packets.numerator(),
+                amounts.exact_packets.denominator()
+            ),
+            (7, 1)
+        );
+        assert_eq!(
+            (amounts.subtotal, amounts.loading, amounts.total),
+            (money(900), money(0), money(900))
+        );
+    }
     assert_eq!(
         configured.review_checkout(Role::Manager, ID, &[], money(100)),
         Err(ConfirmationError::AccessDenied)
@@ -47,7 +57,8 @@ fn crate_requires_exact_current_authority_approval() {
     let undated = pending::decode(old).unwrap();
     assert_eq!(undated.draft().bill_date(), None);
     assert_eq!(pending::encode(&undated), old);
-    assert_eq!(encoded, format!("6|2024-02-29|{old}"));
+    let frozen = old.replace("6,1|", "6,6|");
+    assert_eq!(encoded, format!("6|2024-02-29|{frozen}"));
     let decoded = pending::decode(&encoded).unwrap();
     assert_eq!(decoded, approved);
     let mut unapproved = authority(false, draft);
@@ -67,9 +78,24 @@ fn crate_requires_exact_current_authority_approval() {
         configured.confirm(Role::Owner, REQUEST, &altered_product),
         Err(ConfirmationError::StaleReview)
     );
-    for (original, malformed) in [("6,1|", "6,0|"), (";2,9,0", ";2,8,0")] {
-        assert!(pending::decode(&encoded.replace(original, malformed)).is_err());
-    }
+    assert!(pending::decode(&encoded.replace("6,6|", "6,0|")).is_err());
+    let fractional = pending::decode(&encoded.replace(";2,9,0", ";2,8,0")).unwrap();
+    let amounts = fractional.amounts().unwrap();
+    assert_eq!(
+        (
+            amounts.exact_packets.numerator(),
+            amounts.exact_packets.denominator()
+        ),
+        (20, 3)
+    );
+    assert_eq!(
+        (amounts.subtotal, amounts.loading, amounts.total),
+        (money(900), money(87), money(987))
+    );
+    assert_eq!(
+        configured.confirm(Role::Owner, REQUEST, &fractional),
+        Err(ConfirmationError::StaleReview)
+    );
     configured.set_crate_rate(money(451)).unwrap();
     assert_eq!(
         configured.confirm(Role::Owner, REQUEST, &approved),
@@ -80,7 +106,7 @@ fn crate_requires_exact_current_authority_approval() {
 }
 
 #[test]
-fn mixed_empty_fractional_and_overflowing_crate_inputs_are_declined() {
+fn mixed_empty_and_overflowing_crate_inputs_are_declined() {
     for (draft, error) in [
         (
             order(
@@ -92,10 +118,6 @@ fn mixed_empty_fractional_and_overflowing_crate_inputs_are_declined() {
         (
             order(CrateRow::new(qty(2), vec![]), vec![]),
             ConfirmationError::MissingBillableItems,
-        ),
-        (
-            order(CrateRow::new(qty(1), components().to_vec()), vec![]),
-            ConfirmationError::InvalidAmount,
         ),
         (
             order(CrateRow::new(qty(u32::MAX), vec![components()[1]]), vec![]),
@@ -110,6 +132,25 @@ fn mixed_empty_fractional_and_overflowing_crate_inputs_are_declined() {
         assert!(configured.checkout_approvals().is_empty());
         assert_eq!(effects(&configured), (0, 0, 0, 1, 0, 0));
     }
+    let draft = order(CrateRow::new(qty(1), components().to_vec()), vec![]);
+    let mut configured = authority(false, draft);
+    let amounts = configured
+        .review_checkout(Role::Owner, ID, &[], money(0))
+        .unwrap()
+        .amounts()
+        .unwrap();
+    assert_eq!(
+        (
+            amounts.exact_packets.numerator(),
+            amounts.exact_packets.denominator()
+        ),
+        (7, 2)
+    );
+    assert_eq!(
+        (amounts.subtotal, amounts.loading, amounts.total),
+        (money(450), money(46), money(496))
+    );
+    assert_eq!(effects(&configured), (0, 0, 0, 1, 0, 0));
 }
 
 #[test]

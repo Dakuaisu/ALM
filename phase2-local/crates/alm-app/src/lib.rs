@@ -43,6 +43,7 @@ mod order;
 mod outputs;
 mod products;
 mod purchases;
+mod quantity_display;
 mod receipts;
 mod refusals;
 mod render;

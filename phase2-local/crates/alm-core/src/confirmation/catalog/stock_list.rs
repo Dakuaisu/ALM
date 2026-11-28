@@ -17,6 +17,7 @@ pub struct StockListRow {
     pub item: String,
     pub brand: String,
     pub on_hand: u32,
+    pub stock: super::StockQuantity,
     pub reorder_level: u32,
     pub status: StockStatus,
 }
@@ -63,9 +64,12 @@ impl ConfirmationFixture {
             .order_planner_stock(self.product_reorder_default)
             .collect();
         for (product, on_hand, reorder_level) in stock {
-            let status = if on_hand == 0 {
+            let quantity = self
+                .product_stock_quantity(role, product)
+                .ok_or(StockLotsError::ProductNotFound)?;
+            let status = if quantity.pieces == 0 {
                 StockStatus::Out
-            } else if on_hand <= reorder_level {
+            } else if quantity.is_low(reorder_level) {
                 StockStatus::Low
             } else {
                 StockStatus::Ok
@@ -76,7 +80,7 @@ impl ConfirmationFixture {
                 StockStatus::Low => list.low += 1,
                 StockStatus::Ok => {}
             }
-            if on_hand > 0 {
+            if quantity.pieces > 0 {
                 list.in_stock += 1;
             }
             let lots = self.open_stock_lots(role, product)?;
@@ -93,7 +97,9 @@ impl ConfirmationFixture {
                 .item_name(product)
                 .unwrap_or_default()
                 .to_owned();
-            if !item.to_lowercase().contains(&needle) || (low_only && on_hand > reorder_level) {
+            if !item.to_lowercase().contains(&needle)
+                || (low_only && !quantity.is_low(reorder_level))
+            {
                 continue;
             }
             let brand = self
@@ -108,11 +114,15 @@ impl ConfirmationFixture {
                 item,
                 brand,
                 on_hand,
+                stock: quantity,
                 reorder_level,
                 status,
             });
         }
-        list.rows.sort_by_key(|row| row.on_hand);
+        list.rows.sort_by(|a, b| {
+            (u64::from(a.stock.pieces) * u64::from(b.stock.pack.get()))
+                .cmp(&(u64::from(b.stock.pieces) * u64::from(a.stock.pack.get())))
+        });
         Ok(list)
     }
 }

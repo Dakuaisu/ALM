@@ -83,8 +83,8 @@ fn subtract(a: Money, b: Money) -> Result<Money, ConfirmationError> {
 
 impl ConfirmationFixture {
     /// Computes Owner-only history from raw fixture records; no state is changed.
-    /// Only ordinary dated bills are supported; in-range checkout and crate bills are rejected
-    /// before search. Rows sort by stored creation key, missing as zero, with newest post first
+    /// Dated ordinary and crate bills are supported. Rows sort by stored creation key,
+    /// missing as zero, with newest post first
     /// on ties. Receipt names are not stored: search uses selected-ID names in existing bills,
     /// which cannot resolve receipt-only registered IDs and may not reflect customer renames.
     /// Collected detail ordering uses the synthetic date, invoice anchor and append slot, not
@@ -155,9 +155,7 @@ impl ConfirmationFixture {
             if !in_range(date) {
                 continue;
             }
-            if (review.checkout.is_some() || !review.draft.crate_rows().is_empty())
-                && !review.is_named_crate_sale()
-            {
+            if review.draft.crate_rows().is_empty() && review.checkout.is_some() {
                 return Err(ConfirmationError::UnsupportedSalesRecord(*id));
             }
             let (name, customer) = match review.draft.customer() {

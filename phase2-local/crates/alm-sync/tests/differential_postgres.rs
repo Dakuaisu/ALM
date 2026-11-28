@@ -732,13 +732,16 @@ fn l10_mixed_bills() {
             &[(Some("Lime Twins"), 30_000, 500, twins)],
         ),
     );
-    p.owner(
-        "mixed piece not whole packs",
-        &mixed_sale(
-            &core,
-            &bill(11, &[(LIME, 2)], 0, 0),
-            &[(Some("Odd"), 1_000, 1, &[(LIME, 1, true)])],
-        ),
+    assert!(
+        p.owner(
+            "mixed loose piece",
+            &mixed_sale(
+                &core,
+                &bill(13, &[(LIME, 2)], 0, 0),
+                &[(Some("Odd"), 1_000, 1, &[(LIME, 1, true)])],
+            ),
+        )
+        .is_some()
     );
     let sold = p.owner(
         "mixed sale",

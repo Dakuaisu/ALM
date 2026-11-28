@@ -199,8 +199,9 @@ impl Trial {
                     html += &views::sale_edit_form(&self.posted, &self.directory, role, id)
                         .map_err(refusal)?;
                 }
-                html + &views::sales_screen(
+                html + &views::sales_screen_with_inventory(
                     self.screen_rows(&stored),
+                    &self.posted,
                     self.role(),
                     &self.sales_filter,
                     self.today()?,

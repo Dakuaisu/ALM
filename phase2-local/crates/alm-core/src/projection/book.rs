@@ -54,6 +54,8 @@ pub struct BookLot {
     pub date: Option<BillDate>,
     pub remaining: u32,
     pub unit_cost: Option<Money>,
+    pub piece_qty: u32,
+    pub pack_size: u32,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -75,10 +77,13 @@ pub struct BookProduct {
     pub margin: Money,
     pub sell: Money,
     pub stock: u32,
+    pub piece_qty: u32,
+    pub pack_size: u32,
     pub seeded_opening: u32,
     pub fridge: u32,
     pub lots: Vec<BookLot>,
     pub counts: Vec<StockCountMovement>,
+    pub count_pieces: Vec<Option<(u32, u32, u32)>>,
 }
 
 /// Authority checkout terms for a product: `(product, pack, piece price, case price)`.
@@ -112,6 +117,9 @@ pub struct BookAllocation {
     pub lot: u64,
     pub quantity: u32,
     pub cost: Option<Money>,
+    pub piece_qty: u32,
+    pub pack_size: u32,
+    pub cost_basis: Option<(i128, i128, u32)>,
 }
 
 /// A crate row: `(product, quantity, piece)` per component and the template's name and rate.
@@ -193,6 +201,13 @@ pub struct BookOrderReceipt {
     pub date: BillDate,
     pub quantity: u32,
     pub rate: Money,
+    pub inventory: Option<BookReceiptInventory>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BookReceiptInventory {
+    Unmatched,
+    Applied { product: u64, pack_size: u32 },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

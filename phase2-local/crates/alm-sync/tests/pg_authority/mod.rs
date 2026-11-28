@@ -260,8 +260,9 @@ impl PgAuthority {
         self.0
             .borrow_mut()
             .query(
-                "SELECT received_on::text, remaining, unit_cost_minor FROM public.product_lots
-                 WHERE product_id = $1 AND remaining > 0 ORDER BY received_on NULLS FIRST, id",
+                "SELECT received_on::text, ((piece_qty + pack_size - 1) / pack_size)::integer,
+                        unit_cost_minor FROM public.product_lots
+                 WHERE product_id = $1 AND piece_qty > 0 ORDER BY received_on NULLS FIRST, id",
                 &[&sql_id(product)],
             )
             .unwrap()

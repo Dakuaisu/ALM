@@ -1,4 +1,5 @@
 //! The HTML's number and text helpers: `esc`, `inr`, `fmtN`, `numToWords`, `rupeesWords`.
+use crate::quantity_display::indian_digits;
 use alm_core::Money;
 
 /// `esc`: the HTML escapes `& < > "` only.
@@ -7,20 +8,6 @@ pub fn esc(text: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
-}
-
-pub(crate) fn indian_digits(mut whole: u64) -> String {
-    let mut groups = vec![format!("{:03}", whole % 1000)];
-    whole /= 1000;
-    while whole > 0 {
-        groups.push(format!("{:02}", whole % 100));
-        whole /= 100;
-    }
-    let mut text = groups.into_iter().rev().collect::<Vec<_>>().join(",");
-    while text.len() > 1 && (text.starts_with('0') || text.starts_with(',')) {
-        text.remove(0);
-    }
-    text
 }
 
 /// `inr`: en-IN grouping with exactly two decimals.

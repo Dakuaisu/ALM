@@ -9,6 +9,7 @@ use alm_core::confirmation::{ConfirmationFixture, PurchaseDraft};
 
 use super::{denied, money_r};
 use crate::gst_print::{esc, indian_digits};
+use crate::quantity_display::stock_label;
 
 #[derive(Clone, Debug, Default)]
 pub struct OrderState {
@@ -87,7 +88,12 @@ pub fn order_screen(
             html,
             r#"<tr><td><b>{}</b></td><td class="num">{}</td><td class="num">{}</td><td class="num" style="font-weight:700;color:var(--accent)">{} pkt</td><td class="num">{}</td><td>{}</td><td class="num">{add}</td></tr>"#,
             esc(&row.item),
-            indian_digits(u64::from(row.on_hand)),
+            fixture
+                .product_stock_quantity(role, row.product)
+                .map_or_else(
+                    || "—".to_owned(),
+                    |stock| stock_label(u64::from(stock.pieces), stock.pack.into()),
+                ),
             indian_digits(u64::from(row.reorder_level)),
             row.suggested_quantity,
             money_r(row.unit_rate),

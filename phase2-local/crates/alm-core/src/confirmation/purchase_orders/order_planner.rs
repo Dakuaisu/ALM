@@ -24,6 +24,7 @@ pub struct OrderPlanRow {
     pub product: ProductId,
     pub item: String,
     pub on_hand: u32,
+    pub stock: crate::confirmation::StockQuantity,
     pub reorder_level: u32,
     pub suggested_quantity: i64,
     pub unit_rate: Money,
@@ -49,7 +50,7 @@ impl OrderPlanner {
     pub fn rows(&self, low_only: bool) -> impl Iterator<Item = &OrderPlanRow> {
         self.rows
             .iter()
-            .filter(move |row| !low_only || row.on_hand <= row.reorder_level)
+            .filter(move |row| !low_only || row.stock.is_low(row.reorder_level))
     }
 
     pub const fn cart(&self) -> &[OrderCartLine] {
@@ -167,6 +168,7 @@ impl ConfirmationFixture {
                     product,
                     item: item.to_owned(),
                     on_hand,
+                    stock: self.product_stock_quantity(role, product)?,
                     reorder_level,
                     suggested_quantity: (i64::from(reorder_level) * 3 - i64::from(on_hand)).max(1),
                     unit_rate: quote.map_or(buy_rate, |(_, rate)| rate),
