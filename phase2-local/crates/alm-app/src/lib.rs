@@ -48,6 +48,8 @@ mod receipts;
 mod refusals;
 mod render;
 #[cfg(test)]
+mod report_movement_tests;
+#[cfg(test)]
 mod rest_e2e;
 #[cfg(test)]
 mod restart_tests;
@@ -198,6 +200,8 @@ pub fn run() {
                 cashbook::cash_close,
                 cashbook::cash_live,
                 commands::dash_period,
+                commands::reports_movement,
+                commands::reports_date,
                 copy::reorder_copy_text,
                 copy::rate_copy_text,
                 copy::rate_whatsapp_url,

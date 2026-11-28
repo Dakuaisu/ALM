@@ -1,4 +1,3 @@
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
@@ -23,12 +22,28 @@ pub struct DailyPieceMovementRow<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PieceMovementError {
     AccessDenied,
+    InvalidRange,
     MissingSaleDate,
     MissingSaleSnapshot,
     MissingReceiptSnapshot,
     MissingCountSnapshot,
     MissingOpeningPack,
     Overflow,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MovementRange {
+    start: BillDate,
+    end: BillDate,
+}
+
+impl MovementRange {
+    pub fn new(start: BillDate, end: BillDate) -> Result<Self, PieceMovementError> {
+        if start.parts() > end.parts() {
+            return Err(PieceMovementError::InvalidRange);
+        }
+        Ok(Self { start, end })
+    }
 }
 
 #[derive(Default)]
@@ -52,15 +67,17 @@ enum Kind {
 
 fn record(
     totals: &mut BTreeMap<u64, Periods>,
-    day: BillDate,
+    range: MovementRange,
     event: (u64, BillDate, Kind, i64),
 ) -> Result<(), PieceMovementError> {
     let (product, date, kind, amount) = event;
     let periods = totals.entry(product).or_default();
-    let movement = match date.parts().cmp(&day.parts()) {
-        Ordering::Less => &mut periods.before,
-        Ordering::Equal => &mut periods.on,
-        Ordering::Greater => return Ok(()),
+    let movement = if date.parts() < range.start.parts() {
+        &mut periods.before
+    } else if date.parts() <= range.end.parts() {
+        &mut periods.on
+    } else {
+        return Ok(());
     };
     let field = match kind {
         Kind::Receipt => &mut movement.received,
@@ -80,13 +97,28 @@ impl ConfirmationFixture {
         role: Role,
         day: BillDate,
     ) -> Result<Vec<DailyPieceMovementRow<'_>>, PieceMovementError> {
+        self.open_piece_movement_range(
+            role,
+            MovementRange {
+                start: day,
+                end: day,
+            },
+        )
+    }
+
+    /// Inclusive period movements in pieces, using the same frozen events as the daily register.
+    pub fn open_piece_movement_range(
+        &self,
+        role: Role,
+        range: MovementRange,
+    ) -> Result<Vec<DailyPieceMovementRow<'_>>, PieceMovementError> {
         if role != Role::Owner {
             return Err(PieceMovementError::AccessDenied);
         }
         let mut totals = BTreeMap::new();
         for line in self.purchases.receipt_lines() {
             for (index, receipt) in line.receipts().iter().enumerate() {
-                if receipt.date.parts() > day.parts() {
+                if receipt.date.parts() > range.end.parts() {
                     continue;
                 }
                 let (product, pack) = match line
@@ -104,7 +136,7 @@ impl ConfirmationFixture {
                         .map_err(|_| PieceMovementError::Overflow)?;
                 record(
                     &mut totals,
-                    day,
+                    range,
                     (product.value(), receipt.date, Kind::Receipt, pieces),
                 )?;
             }
@@ -121,7 +153,7 @@ impl ConfirmationFixture {
                 .draft
                 .bill_date()
                 .ok_or(PieceMovementError::MissingSaleDate)?;
-            if date.parts() > day.parts() {
+            if date.parts() > range.end.parts() {
                 continue;
             }
             let count = review.draft.lines().len()
@@ -139,7 +171,7 @@ impl ConfirmationFixture {
             {
                 record(
                     &mut totals,
-                    day,
+                    range,
                     (product, date, Kind::Dispatch, i64::from(pieces)),
                 )?;
             }
@@ -147,7 +179,7 @@ impl ConfirmationFixture {
         let mut rows = Vec::new();
         for (&id, product) in &self.catalog.products {
             for (index, movement) in product.physical_count.movements.iter().enumerate() {
-                if movement.date.parts() > day.parts() {
+                if movement.date.parts() > range.end.parts() {
                     continue;
                 }
                 let (from, to, _) = product
@@ -156,7 +188,7 @@ impl ConfirmationFixture {
                     .ok_or(PieceMovementError::MissingCountSnapshot)?;
                 record(
                     &mut totals,
-                    day,
+                    range,
                     (
                         id,
                         movement.date,

@@ -58,6 +58,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "cash_entry" | "cash_new" | "cash_close" | "cash_live" => C::CashBook,
         "cash_edit" => C::EditCashDay,
         "dash_period" => C::Dashboard,
+        "reports_movement" | "reports_date" => C::Reports,
         "reorder_copy_text" => C::Reorder,
         "rate_copy_text" | "rate_whatsapp_url" | "rate_brand" | "rate_group" | "rate_search"
         | "rate_toggle" => C::RateList,

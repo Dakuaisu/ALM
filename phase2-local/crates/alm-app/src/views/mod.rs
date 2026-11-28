@@ -20,6 +20,9 @@ mod purchases;
 mod ratelist;
 mod receipt;
 mod reorder;
+mod report_movement;
+mod report_movement_state;
+mod report_movement_totals;
 mod reports;
 mod sale_edit;
 mod sales;
@@ -47,6 +50,8 @@ pub use purchases::purchases_screen;
 pub use ratelist::ratelist_screen;
 pub use receipt::{receipt_customer_options, receipt_screen};
 pub use reorder::reorder_screen;
+pub use report_movement::{ReportsView, reports_page};
+pub use report_movement_state::ReportsState;
 pub use reports::reports_screen;
 pub use sale_edit::sale_edit_form;
 #[cfg(test)]

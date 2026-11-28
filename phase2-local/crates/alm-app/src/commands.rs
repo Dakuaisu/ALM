@@ -27,6 +27,28 @@ pub fn dash_period(state: State<'_, AppState>, period: String) -> Result<String,
 }
 
 #[tauri::command(async)]
+pub fn reports_movement(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    with(&state, "reports", |trial| {
+        trial.require(alm_core::permissions::Capability::Reports)?;
+        let today = trial.today()?;
+        trial.reports.change(&q, today)
+    })
+}
+
+#[derive(serde::Deserialize)]
+pub struct ReportDate {
+    pub(crate) date: String,
+}
+
+#[tauri::command(async)]
+pub fn reports_date(state: State<'_, AppState>, terms: ReportDate) -> Result<String, String> {
+    with(&state, "reports", |trial| {
+        trial.require(alm_core::permissions::Capability::Reports)?;
+        trial.reports.set_date(&terms.date)
+    })
+}
+
+#[tauri::command(async)]
 pub fn rate_brand(state: State<'_, AppState>, q: String) -> Result<String, String> {
     with(&state, "ratelist", |trial| {
         trial.require(alm_core::permissions::Capability::RateList)?;

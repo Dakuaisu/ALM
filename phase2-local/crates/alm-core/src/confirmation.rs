@@ -57,12 +57,12 @@ pub use crate::SaleUnit;
 pub use cashbook::{CashBookDay, CashBookEntry, CashBookKind};
 use catalog::Catalog;
 pub use catalog::{
-    DailyMovementError, DailyMovementRow, DailyPieceMovementRow, PhysicalCount, PhysicalCountError,
-    PhysicalCountInput, PieceMovementError, PriceField, ProductEntry, ProductEntryError,
-    ProductList, ProductListRow, ProductPriceInput, ProductPricing, ProductTaxOverrides,
-    ProductText, ReorderError, ReorderRow, ReorderStatus, ResolvedProductTax, StockCountMovement,
-    StockCountReason, StockList, StockListRow, StockLotRow, StockLots, StockLotsError,
-    StockQuantity, StockStatus,
+    DailyMovementError, DailyMovementRow, DailyPieceMovementRow, MovementRange, PhysicalCount,
+    PhysicalCountError, PhysicalCountInput, PieceMovementError, PriceField, ProductEntry,
+    ProductEntryError, ProductList, ProductListRow, ProductPriceInput, ProductPricing,
+    ProductTaxOverrides, ProductText, ReorderError, ReorderRow, ReorderStatus, ResolvedProductTax,
+    StockCountMovement, StockCountReason, StockList, StockListRow, StockLotRow, StockLots,
+    StockLotsError, StockQuantity, StockStatus,
 };
 pub use checkout::{CheckoutAmounts, CheckoutTerms, LineTerms, PacketRatio, ProductTerms};
 pub use counter::{Counter, CounterAttention, CounterBill, CounterRecent, CounterTag, CreationKey};

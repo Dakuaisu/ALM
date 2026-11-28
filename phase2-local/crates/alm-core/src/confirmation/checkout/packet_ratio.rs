@@ -1,4 +1,5 @@
 use super::ConfirmationError;
+use std::num::NonZeroU32;
 
 /// Exact non-negative packet count, reduced to lowest terms.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,6 +23,33 @@ impl PacketRatio {
 
     pub fn checked_add(self, rhs: Self) -> Result<Self, ConfirmationError> {
         self.add(rhs)
+    }
+
+    /// Converts exact pieces to packets using the supplied nonzero display pack.
+    pub fn from_pieces(pieces: u64, pack: NonZeroU32) -> Self {
+        Self::new(u128::from(pieces), u128::from(pack.get()))
+    }
+
+    /// Subtracts a no-larger packet ratio without rounding.
+    pub fn checked_sub(self, rhs: Self) -> Result<Self, ConfirmationError> {
+        let common = gcd(self.denominator, rhs.denominator);
+        let left = rhs.denominator / common;
+        let right = self.denominator / common;
+        let numerator = self
+            .numerator
+            .checked_mul(left)
+            .ok_or(ConfirmationError::Overflow)?
+            .checked_sub(
+                rhs.numerator
+                    .checked_mul(right)
+                    .ok_or(ConfirmationError::Overflow)?,
+            )
+            .ok_or(ConfirmationError::InvalidAmount)?;
+        let denominator = self
+            .denominator
+            .checked_mul(left)
+            .ok_or(ConfirmationError::Overflow)?;
+        Ok(Self::new(numerator, denominator))
     }
 
     pub(in crate::confirmation) fn new(numerator: u128, denominator: u128) -> Self {

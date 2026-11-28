@@ -107,12 +107,16 @@ impl Trial {
                 )
                 .map_err(refusal)?
             }
-            "reports" => views::reports_screen(
-                &self.posted,
-                self.posted.cashbook(),
-                self.role(),
-                self.today()?,
-            )?,
+            "reports" => match self.require(alm_core::permissions::Capability::Reports) {
+                Ok(role) => views::reports_page(&views::ReportsView {
+                    fixture: &self.posted,
+                    book: self.posted.cashbook(),
+                    role,
+                    today: self.today()?,
+                    state: &self.reports,
+                })?,
+                Err(_) => views::denied("Reports"),
+            },
             "settings" => {
                 let role = self.role();
                 let profile = alm_core::synthetic_read_model::BusinessProfile::default();

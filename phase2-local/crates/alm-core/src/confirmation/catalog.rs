@@ -27,7 +27,7 @@ mod stock_lots;
 mod lot_layer_replay;
 
 pub use daily_movement::{DailyMovementError, DailyMovementRow};
-pub use daily_piece_movement::{DailyPieceMovementRow, PieceMovementError};
+pub use daily_piece_movement::{DailyPieceMovementRow, MovementRange, PieceMovementError};
 use physical_count::PhysicalCountState;
 pub use physical_count::{
     PhysicalCount, PhysicalCountError, PhysicalCountInput, StockCountMovement, StockCountReason,
