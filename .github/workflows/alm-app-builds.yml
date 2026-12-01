@@ -18,10 +18,9 @@ jobs:
       run:
         working-directory: phase2-local
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.98.0"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Rust 1.98.0
+        run: rustup toolchain install 1.98.0 --profile minimal && rustup override set 1.98.0
       - name: Fetch crates
         run: cargo fetch --locked
       - name: Tests
@@ -68,7 +67,7 @@ jobs:
           ls -l target/release/bundle/dmg/*.dmg
           cd target/release/bundle/macos && ditto -c -k --keepParent *.app ../../alm-app-macos.app.zip
           ls -l ../../alm-app-macos.app.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: alm-app-macos
           path: |
@@ -82,18 +81,13 @@ jobs:
       run:
         working-directory: phase2-local
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.98.0"
-          targets: aarch64-linux-android
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Rust 1.98.0 and JDK 17
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --target aarch64-linux-android
+          rustup override set 1.98.0
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
       - name: Android SDK packages
         run: sdkmanager "ndk;28.2.13676358" "platforms;android-37.0" "build-tools;36.0.0" >/dev/null
       - name: Fetch crates
@@ -107,7 +101,9 @@ jobs:
           cargo tauri android build --apk --target aarch64 -- --locked --offline
       - name: Size
         run: ls -l crates/alm-app/gen/android/app/build/outputs/apk/universal/release/*.apk
-      - uses: actions/upload-artifact@v4
+      - name: Verify packaged Android backup and sharing policy
+        run: python3 scripts/android_policy.py crates/alm-app/gen/android/app/build/outputs/apk/universal/release/*.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: alm-app-android-apk
           path: phase2-local/crates/alm-app/gen/android/app/build/outputs/apk/universal/release/*.apk

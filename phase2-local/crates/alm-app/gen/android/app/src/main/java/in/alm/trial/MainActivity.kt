@@ -83,6 +83,7 @@ class PlatformBridge(private val activity: MainActivity, private val webView: We
       "png" -> "image/png"
       "csv" -> "text/csv"
       "xls" -> "application/vnd.ms-excel"
+      "json" -> "application/json"
       else -> return false
     }
     val directory = try {

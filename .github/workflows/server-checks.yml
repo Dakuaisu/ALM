@@ -18,10 +18,11 @@ jobs:
       run:
         working-directory: phase2-local
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.98.0"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Rust 1.98.0
+        run: rustup toolchain install 1.98.0 --profile minimal && rustup override set 1.98.0
+      - name: UI glue tests
+        run: bash ./scripts/ui_checks.sh
       - name: Tauri build dependencies
         run: |
           sudo apt-get update -qq

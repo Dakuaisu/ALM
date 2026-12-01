@@ -52,7 +52,10 @@ tests() (
 )
 server() { ./scripts/server_checks.sh; }
 macos() { (cd crates/alm-app && cargo tauri build --bundles app,dmg -- "${flags[@]}"); }
-android() { (cd crates/alm-app && cargo tauri android build --apk --target aarch64 -- "${flags[@]}"); }
+android() {
+  (cd crates/alm-app && cargo tauri android build --apk --target aarch64 -- "${flags[@]}") &&
+    python3 scripts/android_policy.py crates/alm-app/gen/android/app/build/outputs/apk/universal/release/*.apk
+}
 windows() (
   # The NDK supplies the LLVM MSVC archiver and resource compiler needed by xwin.
   export PATH="$NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin:$PATH"
@@ -63,6 +66,7 @@ windows() (
 stage fmt fmt
 stage clippy clippy
 stage tests tests
+stage ui-glue bash ./scripts/ui_checks.sh
 stage server-checks server
 stage macos-app macos
 stage android-apk android
