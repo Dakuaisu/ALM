@@ -27,17 +27,17 @@ select ok(not (public.pull_projection(null)::text ~ 'unit_cost_minor|from_piece_
 
 select set_config('request.jwt.claims', '{"sub":"piece-owner","app_metadata":{"role":"owner"}}', true);
 insert into public.customers (id, name) values ('piece-customer', 'Synthetic Customer');
-select public.post_sale('piece-sale', '{"draft_id":"piece-draft","lines":[{"product_id":98761,"quantity":1,"unit_price_minor":100}],"customer_id":"piece-customer","customer":"Synthetic Customer","date":"2026-01-01","paid_minor":10}');
-update public.product_lots set piece_qty = piece_qty + 7 where id = (select lot_id from public.sale_line_lots a join public.sales s on s.id = a.sale_id where s.draft_id = 'piece-draft');
+select public.post_sale('piece-sale', '{"draft_id":"tap:piece-draft-1","lines":[{"product_id":98761,"quantity":1,"unit_price_minor":100}],"customer_id":"piece-customer","customer":"Synthetic Customer","date":"2026-01-01","paid_minor":10}');
+update public.product_lots set piece_qty = piece_qty + 7 where id = (select lot_id from public.sale_line_lots a join public.sales s on s.id = a.sale_id where s.draft_id = 'tap:piece-draft-1');
 update public.products set piece_qty = piece_qty + 7 where id = 98761;
-update public.sale_line_lots set piece_qty = 5 where sale_id = (select id from public.sales where draft_id = 'piece-draft');
-update public.sale_lines set piece_qty = 5 where sale_id = (select id from public.sales where draft_id = 'piece-draft');
+update public.sale_line_lots set piece_qty = 5 where sale_id = (select id from public.sales where draft_id = 'tap:piece-draft-1');
+update public.sale_lines set piece_qty = 5 where sale_id = (select id from public.sales where draft_id = 'tap:piece-draft-1');
 select set_config('request.jwt.claims', '{"sub":"piece-manager","app_metadata":{"role":"manager"}}', true);
-select public.set_sale_cancelled('piece-cancel', '{"draft_id":"piece-draft","cancel":true}');
+select public.set_sale_cancelled('piece-cancel', '{"draft_id":"tap:piece-draft-1","cancel":true}');
 select is((select piece_qty from public.products where id = 98761), 43::bigint, 'manager cancellation returns exact allocated pieces');
-select throws_ok($$select public.set_sale_cancelled('piece-denied', '{"draft_id":"piece-draft","cancel":false}')$$, 'ALM06', null, 'manager cannot restore');
+select throws_ok($$select public.set_sale_cancelled('piece-denied', '{"draft_id":"tap:piece-draft-1","cancel":false}')$$, 'ALM06', null, 'manager cannot restore');
 select set_config('request.jwt.claims', '{"sub":"piece-owner","app_metadata":{"role":"owner"}}', true);
-select public.set_sale_cancelled('piece-restore', '{"draft_id":"piece-draft","cancel":false}');
+select public.set_sale_cancelled('piece-restore', '{"draft_id":"tap:piece-draft-1","cancel":false}');
 select is((select piece_qty from public.products where id = 98761), 38::bigint, 'owner restoration consumes exact allocated pieces');
 select is((select sum(piece_qty) from public.product_lots where product_id = 98761), 38::numeric, 'lots reconcile after restoration');
 

@@ -13,7 +13,7 @@ insert into piece_pulls select 'owner-before', public.pull_changes(null, 'owner'
 select set_config('request.jwt.claims', '{"sub":"projection-manager","app_metadata":{"role":"manager"}}', true);
 insert into piece_pulls select 'manager-before', public.pull_changes(null, 'manager');
 select set_config('request.jwt.claims', '{"sub":"projection-owner","app_metadata":{"role":"owner"}}', true);
-select public.post_sale('projection-sale', '{"draft_id":"projection-sale","lines":[],"customer_id":"projection-customer","customer":"Synthetic Projection Customer","date":"2026-01-01","paid_minor":1,"loading_minor":149,"crates":[{"name":"piece crate","quantity":1,"rate_minor":1000,"components":[{"product_id":98521,"quantity":1,"piece":true}]}]}');
+select public.post_sale('projection-sale', '{"draft_id":"tap:projection-sale-1","lines":[],"customer_id":"projection-customer","customer":"Synthetic Projection Customer","date":"2026-01-01","paid_minor":1,"loading_minor":149,"crates":[{"name":"piece crate","quantity":1,"rate_minor":1000,"components":[{"product_id":98521,"quantity":1,"piece":true}]}]}');
 insert into piece_pulls select 'owner-full', public.pull_changes(null, 'owner');
 insert into piece_pulls select 'owner-delta', public.pull_changes(
     (select (body ->> 'checkpoint')::bigint from piece_pulls where tag = 'owner-before'), 'owner');
@@ -22,9 +22,9 @@ select is((select (p ->> 'piece_qty')::bigint from piece_pulls,
 select is((select (p -> 'lots' -> 0 ->> 3)::bigint from piece_pulls,
     jsonb_array_elements(body #> '{rows,owner,book,products}') p where tag = 'owner-full' and p ->> 'id' = '98521'), 5::bigint, 'owner book retains loose lot pieces');
 select is((select (s -> 'allocations' -> 0 ->> 5)::bigint from piece_pulls,
-    jsonb_array_elements(body #> '{rows,owner,book,sales}') s where tag = 'owner-full' and s ->> 'draft' = 'projection-sale'), 1::bigint, 'owner book retains allocated pieces');
+    jsonb_array_elements(body #> '{rows,owner,book,sales}') s where tag = 'owner-full' and s ->> 'draft' = 'tap:projection-sale-1'), 1::bigint, 'owner book retains allocated pieces');
 select is((select s -> 'allocations' -> 0 -> 7 from piece_pulls,
-    jsonb_array_elements(body #> '{rows,owner,book,sales}') s where tag = 'owner-full' and s ->> 'draft' = 'projection-sale'), '["120", "3", 1]'::jsonb, 'owner book retains the exact cost basis');
+    jsonb_array_elements(body #> '{rows,owner,book,sales}') s where tag = 'owner-full' and s ->> 'draft' = 'tap:projection-sale-1'), '["120", "3", 1]'::jsonb, 'owner book retains the exact cost basis');
 select ok((select body ->> 'full' = 'false' and (body -> 'delta' -> 'added')::text like '%"piece_qty": 5%'
     from piece_pulls where tag = 'owner-delta'), 'owner incremental changes carry exact pieces');
 select set_config('request.jwt.claims', '{"sub":"projection-manager","app_metadata":{"role":"manager"}}', true);
@@ -38,9 +38,9 @@ select ok((select body ->> 'full' = 'false' and (body -> 'delta' -> 'added')::te
 select ok((select (body -> 'delta')::text !~ 'unit_cost|cost_basis|allocations|"lots"'
     from piece_pulls where tag = 'manager-delta'), 'manager delta redacts FIFO and costs');
 select set_config('request.jwt.claims', '{"sub":"projection-owner","app_metadata":{"role":"owner"}}', true);
-select public.set_sale_cancelled('projection-cancel', '{"draft_id":"projection-sale","cancel":true}');
+select public.set_sale_cancelled('projection-cancel', '{"draft_id":"tap:projection-sale-1","cancel":true}');
 select is((select piece_qty from public.products where id = 98521), 6::bigint, 'cancel restores exact stock');
-select public.set_sale_cancelled('projection-restore', '{"draft_id":"projection-sale","cancel":false}');
+select public.set_sale_cancelled('projection-restore', '{"draft_id":"tap:projection-sale-1","cancel":false}');
 select is((select piece_qty from public.products where id = 98521), 5::bigint, 'restore consumes exact stock');
 select public.save_purchase_order('projection-po', '{"supplier":{"id":null,"name":"Synthetic Projection Depot"},"date":"2026-01-01","note":"","lines":[{"item":"Synthetic piece projection","product_id":98521,"ordered":1,"rate_minor":120}]}');
 select public.receive_purchase_order('projection-receipt', jsonb_build_object('po',

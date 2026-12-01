@@ -112,19 +112,19 @@ create temp table day_terms as select jsonb_build_object('id', null,
     'date', alm_private.shop_today()::text, 'amounts', jsonb_build_object('cash', 2500,
     'paytm', 0, 'phonepe', 0, 'goods', 0, 'misc', 0, 'salary', 0, 'debt', 0)) as t;
 
-select pg_temp.run('manager', $$ select public.post_sale('mgr-sale', '{"draft_id": "m1", "lines": [{"product_id": 1, "quantity": 2, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30", "paid_minor": 2000}') $$);
-select is((select invoice_no from public.sales where draft_id = 'm1'), 1::bigint,
+select pg_temp.run('manager', $$ select public.post_sale('mgr-sale', '{"draft_id": "tap:m-1", "lines": [{"product_id": 1, "quantity": 2, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30", "paid_minor": 2000}') $$);
+select is((select invoice_no from public.sales where draft_id = 'tap:m-1'), 1::bigint,
     'a Manager posts a bill (DEC-034)');
 select is((select account from public.sale_requests where request_id = 'mgr-sale'), 'tap-manager',
     'the request records the account that sent it');
-select is(pg_temp.state('manager', $$ select public.set_sale_cancelled('mgr-restore-1', '{"draft_id": "m1", "cancel": false}') $$),
+select is(pg_temp.state('manager', $$ select public.set_sale_cancelled('mgr-restore-1', '{"draft_id": "tap:m-1", "cancel": false}') $$),
     'ALM06', 'a Manager may not restore a bill');
-select pg_temp.run('manager', $$ select public.set_sale_cancelled('mgr-cancel', '{"draft_id": "m1", "cancel": true}') $$);
-select is((select cancelled from public.sales where draft_id = 'm1'), true, 'a Manager cancels a bill (DEC-034)');
-select is(pg_temp.state('manager', $$ select public.set_sale_cancelled('mgr-restore', '{"draft_id": "m1", "cancel": false}') $$),
+select pg_temp.run('manager', $$ select public.set_sale_cancelled('mgr-cancel', '{"draft_id": "tap:m-1", "cancel": true}') $$);
+select is((select cancelled from public.sales where draft_id = 'tap:m-1'), true, 'a Manager cancels a bill (DEC-034)');
+select is(pg_temp.state('manager', $$ select public.set_sale_cancelled('mgr-restore', '{"draft_id": "tap:m-1", "cancel": false}') $$),
     'ALM06', 'nor restore the cancelled bill');
-select pg_temp.run('owner', $$ select public.set_sale_cancelled('own-restore', '{"draft_id": "m1", "cancel": false}') $$);
-select is((select cancelled from public.sales where draft_id = 'm1'), false, 'the Owner restores it');
+select pg_temp.run('owner', $$ select public.set_sale_cancelled('own-restore', '{"draft_id": "tap:m-1", "cancel": false}') $$);
+select is((select cancelled from public.sales where draft_id = 'tap:m-1'), false, 'the Owner restores it');
 
 select is(pg_temp.state('manager', format('select public.save_cash_day(%L, %L)', 'mgr-day-old',
         (select t || '{"date": "2025-04-30"}' from day_terms))),
@@ -157,7 +157,7 @@ select is(pg_temp.state('manager', $$ select public.request_status('mgr-sale') $
     'a Manager checks the status of its own request');
 select is(pg_temp.state('manager', $$ select public.request_status('own-restore') $$), 'ALM06',
     'but not of the Owner''s');
-select is(pg_temp.state('manager', $$ select public.set_sale_cancelled('own-restore', '{"draft_id": "m1", "cancel": false}') $$),
+select is(pg_temp.state('manager', $$ select public.set_sale_cancelled('own-restore', '{"draft_id": "tap:m-1", "cancel": false}') $$),
     'ALM06', 'nor replay the Owner''s request');
 
 -- Customers (DEC-034): a Manager adds one and changes its contact; the opening stays the Owner's.

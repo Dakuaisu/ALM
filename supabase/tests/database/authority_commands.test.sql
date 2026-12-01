@@ -126,27 +126,27 @@ end;
 $$;
 
 select * from pg_temp.battery('post-sale', 'post_sale',
-    '{"draft_id": "p1", "lines": [{"product_id": 1, "quantity": 2, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30", "paid_minor": 2000}',
-    '{"draft_id": "p1", "lines": [{"product_id": 1, "quantity": 3, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30", "paid_minor": 2000}',
-    '{"draft_id": "p2", "lines": [{"product_id": 1, "quantity": 1, "unit_price_minor": 12051}]}',
-    '{"draft_id": "p3", "lines": [{"product_id": 1, "quantity": 999, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30"}',
+    '{"draft_id": "tap:p-1", "lines": [{"product_id": 1, "quantity": 2, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30", "paid_minor": 2000}',
+    '{"draft_id": "tap:p-1", "lines": [{"product_id": 1, "quantity": 3, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30", "paid_minor": 2000}',
+    '{"draft_id": "tap:p-2", "lines": [{"product_id": 1, "quantity": 1, "unit_price_minor": 12051}]}',
+    '{"draft_id": "tap:p-3", "lines": [{"product_id": 1, "quantity": 999, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30"}',
     'ALM04', true);
 select is((select stock from public.products where id = 1), 48, 'the sale took 2 from stock');
 select is((select cost_minor from public.sale_lines), 14000::bigint, 'the sale line keeps its FIFO cost');
 
 select * from pg_temp.battery('cancel-sale', 'set_sale_cancelled',
-    '{"draft_id": "p1", "cancel": true}', '{"draft_id": "p1", "cancel": false}', null,
+    '{"draft_id": "tap:p-1", "cancel": true}', '{"draft_id": "tap:p-1", "cancel": false}', null,
     '{"draft_id": "zz", "cancel": true}', 'ALM07', true);
 select is((select stock from public.products where id = 1), 50, 'cancelling returned the stock');
 select * from pg_temp.battery('restore-sale', 'set_sale_cancelled',
-    '{"draft_id": "p1", "cancel": false}', '{"draft_id": "p1", "cancel": true}', null,
+    '{"draft_id": "tap:p-1", "cancel": false}', '{"draft_id": "tap:p-1", "cancel": true}', null,
     '{"draft_id": "zz", "cancel": false}', 'ALM07');
 select * from pg_temp.battery('edit-sale', 'edit_sale',
-    '{"draft_id": "p1", "lines": [{"quantity": 3, "rate_minor": 12050}]}',
-    '{"draft_id": "p1", "lines": [{"quantity": 4, "rate_minor": 12050}]}', null,
-    '{"draft_id": "p1", "lines": [{"quantity": 3, "rate_minor": 12050}, {"quantity": 1, "rate_minor": 1}]}',
+    '{"draft_id": "tap:p-1", "lines": [{"quantity": 3, "rate_minor": 12050}]}',
+    '{"draft_id": "tap:p-1", "lines": [{"quantity": 4, "rate_minor": 12050}]}', null,
+    '{"draft_id": "tap:p-1", "lines": [{"quantity": 3, "rate_minor": 12050}, {"quantity": 1, "rate_minor": 1}]}',
     'ALM05', true);
-select is((select total_minor from public.sales where draft_id = 'p1'), 36150::bigint, 'the edit re-totals the bill');
+select is((select total_minor from public.sales where draft_id = 'tap:p-1'), 36150::bigint, 'the edit re-totals the bill');
 select * from pg_temp.battery('receipt', 'record_receipt',
     '{"customer_id": "c1", "date": "2025-04-30", "amount_minor": 1000, "online": true}',
     '{"customer_id": "c1", "date": "2025-04-30", "amount_minor": 2000, "online": true}', null,
@@ -229,9 +229,9 @@ select is(pg_temp.call('owner', 'select to_jsonb(public.allocate_gst_bill_number
 select is(pg_temp.call('owner', 'select to_jsonb(public.allocate_gst_bill_number(''gst-50''))'), '1'::jsonb,
     'allocation is idempotent per bill');
 select * from pg_temp.battery('gst-save', 'save_gst_bill',
-    '{"bill": {"id": 50, "number": 1, "customer": "Tap Buyer", "date": "2025-04-30", "cancelled": false, "lines": [{"item": "Synthetic Water 1 L"}]}}',
-    '{"bill": {"id": 50, "number": 1, "customer": "Other Buyer", "date": "2025-04-30", "cancelled": false, "lines": [{"item": "Synthetic Water 1 L"}]}}',
-    '{"bill": {"id": 50, "number": 2, "customer": "Tap Buyer", "date": "2025-04-30", "cancelled": false, "lines": [{"item": "Synthetic Water 1 L"}]}}',
+    '{"bill": {"id": 50, "number": 1, "customer": "Tap Buyer", "date": "2025-04-30", "cancelled": false, "lines": [{"item": "Synthetic Water 1 L", "unit":"Piece", "quantity":1, "inclusive_rate":10500, "amount":10500, "packet_qty":1, "gst_basis_points":500, "hsn":""}]}}',
+    '{"bill": {"id": 50, "number": 1, "customer": "Other Buyer", "date": "2025-04-30", "cancelled": false, "lines": [{"item": "Synthetic Water 1 L", "unit":"Piece", "quantity":1, "inclusive_rate":10500, "amount":10500, "packet_qty":1, "gst_basis_points":500, "hsn":""}]}}',
+    '{"bill": {"id": 50, "number": 2, "customer": "Tap Buyer", "date": "2025-04-30", "cancelled": false, "lines": [{"item": "Synthetic Water 1 L", "unit":"Piece", "quantity":1, "inclusive_rate":10500, "amount":10500, "packet_qty":1, "gst_basis_points":500, "hsn":""}]}}',
     '{"bill": {"id": 50, "number": 1, "customer": "", "date": "2025-04-30", "cancelled": false, "lines": [{"item": "Synthetic Water 1 L"}]}}',
     'ALM05');
 select * from pg_temp.battery('gst-cancel', 'set_gst_bill_state',
@@ -251,7 +251,7 @@ select is(pg_temp.call('owner', 'select to_jsonb(public.allocate_gst_bill_number
 select ok(pg_temp.call('owner', 'select public.pull_projection(null)') -> 'rows' ? 'owner',
     'the Owner pull carries owner values');
 select is(pg_temp.call('owner', 'select public.pull_projection(null)') #> '{rows,owner,sale_costs,0}',
-    '["p1", 36150, 21000]'::jsonb,
+    '["tap:p-1", 36150, 21000]'::jsonb,
     'the Owner pull includes the sale revenue and the cost frozen at the edit (7000 a packet, 3 packets)');
 select is(
     (select array_agg(k order by k) from jsonb_object_keys(
