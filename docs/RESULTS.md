@@ -3782,3 +3782,36 @@ Docker daemon probes still timed out, so there was no complete local CI pass, ho
 **Hosted:** All 33 migrations applied in order. Auth health, REST and migration RPC returned 200; the RPC matched 33/33. All 13 pgTAP suites passed (590/590) with the synthetic claim-role setting scoped to each test transaction. Without it, ten suites stopped at role denial. Real sign-in was checked separately: temporary Owner and Manager accounts were created, signed in and deleted (200). A synthetic REST bill totaled 300 paise; a separate authenticated Owner pull saw the invoice and its 120-paise cost. The Manager pull had neither the Owner section nor cost fields. All temporary users were deleted; the synthetic ledger and migrated schema remain.
 
 **Coverage limits:** The destructive reset-based conformance and REST suites ran locally, not on hosted. The hosted write/read smoke used separate authenticated clients, not a completed macOS-to-Android app run. A headless Android emulator appeared in ADB, but an app pull and same-account two-device propagation were not verified.
+
+## First local gate
+
+**Stage 1: PASS.** Formatting and Clippy passed. Workspace tests: 963 passed, 0 failed, 131 ignored. All 31 UI glue tests passed. The fresh synthetic shop day exited 0 and matched the sealed opening figures, including the 800-paise Owner receipt in the reopened archive and 2,400 paise bought across one PO.
+
+**Stage 2: PASS.** The warm-cache `local_ci.sh` rerun completed in 649 s. The first run failed Windows-target Clippy; the failure was fixed before the passing rerun. The final workspace stage used `ALM_SKIP_PERF=1` at one-minute load 21.07; the server stage did not use it. After a disk-full hang, the reviewer restarted Docker with the owner's approval.
+
+The disposable local stack applied all 44 migrations. The server suites passed 128 checks, plus 6/6 app REST cases and five fixture resets. Original legacy backup fixtures A and B passed in Postgres and app REST. pgTAP passed 693/693 assertions across the following files, with each file meeting its plan:
+
+| pgTAP file | Passed / plan |
+| --- | ---: |
+| `authority_commands.test.sql` | 327/327 |
+| `boundary_integrity.test.sql` | 12/12 |
+| `bounded_locks.test.sql` | 2/2 |
+| `canonical_dates.test.sql` | 19/19 |
+| `catalog_security.test.sql` | 12/12 |
+| `claim_roles.test.sql` | 7/7 |
+| `count_stock_loose_pieces.test.sql` | 37/37 |
+| `draft_identity.test.sql` | 8/8 |
+| `gst_numbers.test.sql` | 8/8 |
+| `incremental_pull.test.sql` | 12/12 |
+| `inventory_integrity.test.sql` | 8/8 |
+| `legacy_canonical_import.test.sql` | 18/18 |
+| `permission_matrix.test.sql` | 129/129 |
+| `piece_billing.test.sql` | 28/28 |
+| `piece_inventory.test.sql` | 13/13 |
+| `piece_projection.test.sql` | 14/14 |
+| `post_sale.test.sql` | 17/17 |
+| `projection_history.test.sql` | 4/4 |
+| `purchase_product_identity.test.sql` | 9/9 |
+| `request_lookup.test.sql` | 9/9 |
+
+**Not run in this gate:** Hosted checks, target-device runs, GUI walkthroughs, native sharing or WhatsApp receipt, and native print or Save as PDF. The macOS app/DMG, Android APK, and Windows cross-build passed as build checks only. This is local synthetic evidence, not production or acceptance evidence.
