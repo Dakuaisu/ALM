@@ -13,7 +13,8 @@ use serde_json::{Map, Value, json};
 use super::LegacyBackup;
 use super::js::{num, string, truthy};
 
-pub const MAPPING_VERSION: &str = "legacy-map-1";
+pub const MAPPING_VERSION: &str = "legacy-map-2";
+pub(super) const EARLIER_MAPPING: &str = "legacy-map-1";
 
 #[derive(Clone, Copy)]
 pub(super) enum F {
@@ -436,25 +437,105 @@ pub fn check_source(plan: &ImportPlan) -> Result<(), SourceError> {
     Ok(())
 }
 
+/// Whether an incoming plan exactly matches an allowed mapping of its raw bytes.
+pub fn is_canonical(plan: &ImportPlan) -> bool {
+    matches!(plan.version.as_str(), MAPPING_VERSION | EARLIER_MAPPING)
+        && plan_file_version(plan.source.as_bytes(), &plan.version)
+            .is_ok_and(|(_, canonical)| canonical == *plan)
+}
+
 /// Reads a legacy file as an import does ([`LegacyBackup::parse_for_import`]), maps it with
 /// [`plan`], points each record at its place in the file and attaches the file.
 ///
 /// # Errors
 /// As [`LegacyBackup::parse_for_import`]; a file that is not UTF-8 is not JSON.
 pub fn plan_file(bytes: &[u8]) -> Result<(LegacyBackup, ImportPlan), super::LegacyError> {
-    let backup = LegacyBackup::parse_for_import(bytes)?;
+    plan_file_version(bytes, MAPPING_VERSION)
+}
+
+pub(super) fn plan_file_version(
+    bytes: &[u8],
+    version: &str,
+) -> Result<(LegacyBackup, ImportPlan), super::LegacyError> {
     let text = std::str::from_utf8(bytes).map_err(|_| super::LegacyError::NotJson)?;
     let raw: Value = serde_json::from_str(text).map_err(|_| super::LegacyError::NotJson)?;
-    let mut plan = plan(&backup);
     let locate = Locator::new(&raw);
-    for record in &mut plan.records {
-        record.source = locate.find(&record.kind, &record.legacy_id);
-    }
-    for entry in &mut plan.quarantine {
-        entry.source = locate.find(&entry.kind, &entry.legacy_id);
-    }
+    let (backup, positions) = if version == MAPPING_VERSION {
+        migrated_positions(&raw, bytes)?
+    } else {
+        (LegacyBackup::parse_for_import(bytes)?, BTreeMap::new())
+    };
+    let mut plan = map_plan(&backup, version, |kind, collection, id, index| {
+        if version != MAPPING_VERSION || matches!(collection, "meta" | "stock") {
+            locate.find(kind, id)
+        } else {
+            positions
+                .get(&(collection, index))
+                .map_or_else(String::new, |original| format!("/{collection}/{original}"))
+        }
+    });
     plan.source = text.to_owned();
     Ok((backup, plan))
+}
+
+type Positions = BTreeMap<(&'static str, usize), usize>;
+
+/// Tags only the ephemeral copy passed to migration. Positions survive row repairs or removal;
+/// rows inserted by migration have no tag. The uploaded bytes and digest remain untouched.
+fn migrated_positions(
+    raw: &Value,
+    bytes: &[u8],
+) -> Result<(LegacyBackup, Positions), super::LegacyError> {
+    let mut tagged = raw.clone();
+    let mut marker = "_alm_source_position".to_owned();
+    while KINDS.iter().any(|&(_, collection, _)| {
+        raw[collection]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row.get(&marker).is_some()))
+    }) {
+        marker.push('_');
+    }
+    for &(_, collection, _) in KINDS {
+        if let Some(rows) = tagged.get_mut(collection).and_then(Value::as_array_mut) {
+            for (index, row) in rows.iter_mut().enumerate() {
+                if let Some(obj) = row.as_object_mut() {
+                    obj.insert(marker.clone(), json!(index));
+                }
+            }
+        }
+    }
+    let tagged = serde_json::to_vec(&tagged).map_err(|_| super::LegacyError::NotJson)?;
+    let mut migrated = LegacyBackup::parse_for_import(&tagged)?;
+    migrated.digest = super::sha256_hex(bytes);
+    let mut positions = BTreeMap::new();
+    for &(_, collection, _) in KINDS {
+        if let Some(rows) = migrated
+            .db
+            .get_mut(collection)
+            .and_then(Value::as_array_mut)
+        {
+            let mut literals = raw[collection]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter(|(_, row)| !row.is_object());
+            for (index, row) in rows.iter_mut().enumerate() {
+                let original = if let Some(obj) = row.as_object_mut() {
+                    obj.remove(&marker)
+                        .and_then(|index| usize::try_from(index.as_u64()?).ok())
+                } else {
+                    literals
+                        .find(|(_, original)| *original == row)
+                        .map(|(i, _)| i)
+                };
+                if let Some(original) = original {
+                    positions.insert((collection, index), original);
+                }
+            }
+        }
+    }
+    Ok((migrated, positions))
 }
 
 /// JSON pointers into the raw file, by collection and legacy ID.
@@ -541,6 +622,14 @@ impl ImportPlan {
 
 /// Maps every migrated record of `backup`.
 pub fn plan(backup: &LegacyBackup) -> ImportPlan {
+    map_plan(backup, MAPPING_VERSION, |_, _, _, _| String::new())
+}
+
+fn map_plan(
+    backup: &LegacyBackup,
+    version: &str,
+    source_for: impl Fn(&str, &'static str, &str, usize) -> String,
+) -> ImportPlan {
     let mut records = Vec::new();
     let mut quarantine = Vec::new();
     let tombstones: BTreeSet<(String, String)> = backup
@@ -590,7 +679,7 @@ pub fn plan(backup: &LegacyBackup) -> ImportPlan {
                 kind: kind.into(),
                 legacy_id: legacy_id.clone(),
                 reason,
-                source: String::new(),
+                source: source_for(kind, collection, &legacy_id, index),
             };
             if record.is_null() {
                 quarantine.push(quarantine_as("not a supplier name".into()));
@@ -611,24 +700,32 @@ pub fn plan(backup: &LegacyBackup) -> ImportPlan {
                 continue;
             }
             let mut issues = Vec::new();
-            let body = encode(&record, fields, &mut issues);
+            let mut body = encode(&record, fields, &mut issues);
+            if version == MAPPING_VERSION
+                && collection == "products"
+                && let Some(quotes) = record.get("supplierPrices")
+            {
+                // Exact source values: missing, null and zero are intentionally distinct.
+                body["supplierPrices"] = quotes.clone();
+            }
             if !issues.is_empty() {
                 quarantine.push(quarantine_as(issues.join("; ")));
                 continue;
             }
             let refs = record_refs(kind, &legacy_id, &body);
+            let source = source_for(kind, collection, &legacy_id, index);
             records.push(PlannedRecord {
                 kind: kind.into(),
                 legacy_id,
                 body,
                 refs,
-                source: String::new(),
+                source,
             });
         }
     }
     ImportPlan {
         digest: backup.digest.clone(),
-        version: MAPPING_VERSION.into(),
+        version: version.into(),
         records,
         quarantine,
         source: String::new(),
@@ -815,6 +912,11 @@ pub fn rebuilt(imports: &LegacyImports, id: u64) -> Option<LegacyBackup> {
             continue;
         };
         let mut value = decode(&record.body, fields);
+        if collection == "products"
+            && let Some(quotes) = record.body.get("supplierPrices")
+        {
+            value["supplierPrices"] = quotes.clone();
+        }
         match collection {
             "meta" => {
                 db.insert("meta".into(), value);

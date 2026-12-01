@@ -1,7 +1,4 @@
-//! `alm-cli verify-legacy-import`: an honest import verifies; a plan altered by the device
-//! while sending the true file (its digest matches, so the authority accepts it) is caught
-//! record by record. Against a simulated authority's journal, and (opt-in, `ALM_PG_URL` set to
-//! a disposable migrated database) against Postgres.
+//! New noncanonical imports are refused; the CLI still verifies historical staged data.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
@@ -21,6 +18,7 @@ use alm_sync::{Intent, LocalAuthority, Outcome, RequestId, SalesAuthority};
 
 const A: &[u8] = include_bytes!("../../alm-core/tests/legacy/rehearsal-a.json");
 const B: &[u8] = include_bytes!("../../alm-core/tests/legacy/rehearsal-b.json");
+const SCHEMA3: &[u8] = include_bytes!("../../alm-core/tests/legacy/schema3-authority.json");
 
 struct Scratch(PathBuf);
 
@@ -79,7 +77,7 @@ fn journal(path: &Path) -> LocalAuthority {
 }
 
 #[test]
-fn an_honest_import_verifies_and_a_tampered_plan_is_caught_in_the_journal() {
+fn an_honest_import_verifies_and_historical_staging_remains_auditable() {
     let scratch = Scratch::new("journal");
     let path = scratch.0.join("journal.txt");
     let mut authority = journal(&path);
@@ -92,12 +90,24 @@ fn an_honest_import_verifies_and_a_tampered_plan_is_caught_in_the_journal() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("manifest 1: OK"), "{out}");
 
-    // The authority accepts the altered plan: it checks only the file's digest.
-    assert_eq!(
-        submit(&mut authority, "b", tampered_b()),
-        Outcome::Created(2)
-    );
+    let intent = Intent::ImportLegacy(Box::new(tampered_b()));
+    let request = RequestId::new("verify-b").unwrap();
+    let before = std::fs::read(&path).unwrap();
+    assert!(authority.submit(Role::Owner, &request, &intent).is_err());
+    assert_eq!(authority.status(Role::Owner, &request), Ok(None));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     drop(authority);
+    use std::io::Write as _;
+    writeln!(
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap(),
+        "R\t{}\t{}\t1767830400000",
+        request.as_str(),
+        intent.canonical()
+    )
+    .unwrap();
     let (code, out) = verify(&["--journal", path_text]);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("manifest 1: OK"), "{out}");
@@ -112,7 +122,8 @@ fn an_honest_import_verifies_and_a_tampered_plan_is_caught_in_the_journal() {
 }
 
 #[test]
-fn a_tampered_plan_is_caught_in_postgres() {
+#[ignore = "requires a disposable local ALM_PG_URL"]
+fn postgres_verifies_accepted_source_and_refuses_an_altered_mapping() {
     let Ok(url) = std::env::var("ALM_PG_URL") else {
         return;
     };
@@ -127,17 +138,28 @@ fn a_tampered_plan_is_caught_in_postgres() {
              SELECT set_config('alm.allow_claim_roles', 'on', false);",
         )
         .unwrap();
-    for (tag, plan) in [("a", plan_file(A).unwrap().1), ("b", tampered_b())] {
-        let terms = serde_json::to_string(&plan).unwrap();
-        client
-            .query(
-                "SELECT public.import_legacy($1, $2::text::jsonb)",
-                &[&format!("cli-verify-{tag}"), &terms],
-            )
-            .unwrap();
-    }
+    let (_, plan) = plan_file(SCHEMA3).unwrap();
+    let terms = plan.to_json();
+    client
+        .query(
+            "SELECT public.import_legacy('cli-verify-a', $1::text::jsonb)",
+            &[&terms],
+        )
+        .unwrap();
+    let mut altered = plan.clone();
+    altered.records[0].body["name"] = serde_json::json!("Different synthetic name");
+    let refused = client
+        .query(
+            "SELECT public.import_legacy('cli-verify-b', $1::text::jsonb)",
+            &[&altered.to_json()],
+        )
+        .unwrap_err();
+    assert_eq!(
+        refused.as_db_error().map(|e| e.code().code()),
+        Some("ALM05")
+    );
     // A file changed after mapping is refused by the server.
-    let (_, mut file) = plan_file(A).unwrap();
+    let mut file = plan;
     file.source = file
         .source
         .replacen("\"amount\": 91,", "\"amount\": 92,", 1);
@@ -151,7 +173,7 @@ fn a_tampered_plan_is_caught_in_postgres() {
         Some(("ALM05", "invalid_terms: source digest"))
     );
     let (code, out) = verify(&["--postgres"]);
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 0, "{out}");
     assert!(out.contains("manifest 1: OK"), "{out}");
-    assert!(out.contains("manifest 2: 1 finding(s)"), "{out}");
+    assert!(!out.contains("manifest 2:"), "{out}");
 }

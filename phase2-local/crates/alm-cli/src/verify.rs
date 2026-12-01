@@ -38,7 +38,9 @@ fn parse(args: &[String]) -> Result<(Source, Option<u64>), String> {
 
 fn postgres() -> Result<LegacyStore, String> {
     let url = std::env::var("ALM_PG_URL").map_err(|_| "set ALM_PG_URL".to_owned())?;
-    let mut client = postgres::Client::connect(&url, postgres::NoTls).map_err(|e| e.to_string())?;
+    let mut client = local_postgres_config(&url)?
+        .connect(postgres::NoTls)
+        .map_err(|e| e.to_string())?;
     let mut store = LegacyStore::default();
     for row in client
         .query(
@@ -82,6 +84,56 @@ fn postgres() -> Result<LegacyStore, String> {
         store.sources.insert(row.get(0), source.into());
     }
     Ok(store)
+}
+
+fn local_postgres_config(url: &str) -> Result<postgres::Config, String> {
+    use postgres::config::Host;
+    let config: postgres::Config = url.parse().map_err(|_| "Invalid ALM_PG_URL")?;
+    let allowed = |host: &Host| match host {
+        Host::Tcp(name) => {
+            name == "localhost"
+                || name
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        }
+        #[cfg(unix)]
+        Host::Unix(_) => true,
+    };
+    if (config.get_hosts().is_empty() && config.get_hostaddrs().is_empty())
+        || !config.get_hosts().iter().all(allowed)
+        || !config
+            .get_hostaddrs()
+            .iter()
+            .all(std::net::IpAddr::is_loopback)
+    {
+        return Err("Use local Postgres for verification: remote hosts require TLS, which this build does not support.".into());
+    }
+    Ok(config)
+}
+
+#[cfg(test)]
+#[test]
+fn postgres_verification_only_accepts_local_configurations() {
+    for url in [
+        "postgres://db.test/alm",
+        "postgres://db.test/alm?sslmode=require",
+        "host=127.0.0.1,db.test user=synthetic",
+        "host=localhost hostaddr=192.0.2.1 user=synthetic",
+    ] {
+        assert!(
+            local_postgres_config(url)
+                .unwrap_err()
+                .contains("require TLS"),
+            "{url}"
+        );
+    }
+    for url in [
+        "postgres://127.0.0.1/alm",
+        "postgres://[::1]/alm",
+        "host=localhost user=synthetic",
+    ] {
+        assert!(local_postgres_config(url).is_ok(), "{url}");
+    }
 }
 
 /// The report lines and whether every checked manifest matched.

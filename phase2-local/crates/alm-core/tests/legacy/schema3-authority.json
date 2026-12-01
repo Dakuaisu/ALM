@@ -1,0 +1,22 @@
+{
+  "meta": {"schema": 3, "name": "Synthetic schema 3"},
+  "customers": [{"id": "c_cust", "name": "Synthetic Customer"}],
+  "products": [
+    {"id": "p", "item": "Synthetic Product", "buyRate": 8, "sellRate": 12.50, "supplierPrices": {"Depot": 0, "No quote": null}},
+    null,
+    {"id": "p", "item": "Duplicate Product"}
+  ],
+  "stock": {"p": {"opening": 2}},
+  "sales": [
+    {"id": "b_1", "no": 1, "customerId": "c_cust", "total": 100, "items": [{"item": "Synthetic Product", "pid": "p", "qty": 1, "rate": 100}]},
+    {"id": "b_7", "no": 7, "customerId": "missing", "total": 10}
+  ],
+  "payments": [
+    {"id": "pay_2", "customerId": "c_cust", "amount": 4},
+    {"id": "pay_3", "customerId": "c_cust", "amount": 5},
+    {"id": "pay_1", "customerId": "c_cust", "amount": 91, "mode": "Cash"},
+    {"id": "pay_4", "customerId": "missing", "amount": 10},
+    {"id": "pay_9", "customerId": "c_cust", "amount": 40}
+  ],
+  "deleted": [{"id": "payments:pay_9", "coll": "payments", "rid": "pay_9", "ts": 1767744200000}]
+}

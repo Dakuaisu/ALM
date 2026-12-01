@@ -232,7 +232,7 @@ mod import {
         let a = LegacyBackup::parse(A, CLOCK).unwrap();
         let p = plan(&a);
         assert_eq!(p.digest, a.digest);
-        assert_eq!(p.version, "legacy-map-1");
+        assert_eq!(p.version, crate::legacy::import::MAPPING_VERSION);
         let mut imports = LegacyImports::default();
         let id = apply(&mut imports, &p);
         assert_eq!(id, 1);
@@ -488,6 +488,49 @@ fn the_verifier_rebuilds_the_plan_from_the_stored_file_and_compares_the_manifest
     let findings = verify(B, &manifest, &imports);
     assert_eq!(findings.len(), 1);
     assert!(findings[0].problem.contains("SHA-256"));
+}
+
+#[test]
+fn provenance_distinguishes_duplicate_payments_and_quote_changes() {
+    use crate::legacy::import::{EntryStatus, LegacyImports, apply, plan_file};
+    let mut raw: Value = serde_json::from_slice(A).unwrap();
+    let payments = raw["payments"].as_array_mut().unwrap();
+    let first = payments
+        .iter()
+        .find(|row| row["id"] == "pay_1")
+        .unwrap()
+        .clone();
+    let mut duplicate = first;
+    duplicate["amount"] = json!(9876);
+    payments.insert(0, Value::Null); // migration removes this; raw pointers must not shift
+    let position = payments.len();
+    payments.push(duplicate);
+    raw["products"][0]["supplierPrices"] = json!({"Synthetic Supplier": 0, "No quote": null});
+    let bytes = serde_json::to_vec(&raw).unwrap();
+    let (_, plan) = plan_file(&bytes).unwrap();
+    let duplicate = plan
+        .quarantine
+        .iter()
+        .find(|row| row.legacy_id == "pay_1" && row.reason.contains("duplicate"))
+        .unwrap();
+    assert_eq!(duplicate.source, format!("/payments/{position}"));
+    assert_eq!(raw.pointer(&duplicate.source).unwrap()["amount"], 9876);
+    let mut imports = LegacyImports::default();
+    apply(&mut imports, &plan);
+    assert!(crate::legacy::verify::verify(&bytes, &imports.manifests[0], &imports).is_empty());
+    raw["products"][0]["supplierPrices"]["Synthetic Supplier"] = json!(12);
+    let second = serde_json::to_vec(&raw).unwrap();
+    let (_, plan) = plan_file(&second).unwrap();
+    apply(&mut imports, &plan);
+    assert!(
+        imports.manifests[1]
+            .entries
+            .iter()
+            .any(|e| e.kind == "product"
+                && e.status == EntryStatus::Quarantined
+                && e.reason.starts_with("differs from the imported record "))
+    );
+    assert!(crate::legacy::verify::verify(&second, &imports.manifests[1], &imports).is_empty());
 }
 
 #[test]

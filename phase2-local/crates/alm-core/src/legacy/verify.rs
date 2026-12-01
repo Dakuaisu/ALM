@@ -4,7 +4,10 @@
 //! sending the true file (the authority checks only the file's digest and the plan's shape).
 use std::fmt;
 
-use super::import::{EntryStatus, ImportManifest, LegacyImports, plan_file};
+use super::import::{
+    EARLIER_MAPPING, EntryStatus, ImportManifest, LegacyImports, MAPPING_VERSION, PlannedRecord,
+    plan_file_version,
+};
 
 /// One disagreement between the stored file's mapping and the manifest.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -31,7 +34,7 @@ impl fmt::Display for Finding {
 
 enum Expected<'a> {
     Quarantined(&'a str),
-    Record(&'a serde_json::Value),
+    Record(&'a PlannedRecord),
 }
 
 /// The findings for `manifest` against `source`, the file the authority stored for it, and the
@@ -50,7 +53,10 @@ pub fn verify(source: &[u8], manifest: &ImportManifest, imports: &LegacyImports)
             manifest.digest
         ))];
     }
-    let plan = match plan_file(source) {
+    if !matches!(manifest.version.as_str(), EARLIER_MAPPING | MAPPING_VERSION) {
+        return vec![file(format!("unsupported mapping {}", manifest.version))];
+    }
+    let plan = match plan_file_version(source, &manifest.version) {
         Ok((_, plan)) => plan,
         Err(error) => return vec![file(format!("the stored file does not parse: {error:?}"))],
     };
@@ -60,12 +66,27 @@ pub fn verify(source: &[u8], manifest: &ImportManifest, imports: &LegacyImports)
         .map(|r| (r.authority_id.as_str(), r))
         .collect();
     let mut findings = Vec::new();
-    if plan.version != manifest.version {
-        findings.push(file(format!(
-            "mapping {} rebuilt, manifest says {}",
-            plan.version, manifest.version
-        )));
-        return findings;
+    // Records attributed to an earlier manifest can also have been inserted by a later Owner
+    // resolution. Count only placements evidenced by manifests before this import (and by
+    // successful earlier entries in the import itself).
+    let mut placed = std::collections::BTreeMap::new();
+    for earlier in imports.manifests.iter().filter(|m| m.id < manifest.id) {
+        for entry in earlier
+            .entries
+            .iter()
+            .filter(|e| e.status != EntryStatus::Quarantined)
+        {
+            if let Some(record) = entry
+                .authority_id
+                .as_deref()
+                .and_then(|id| by_id.get(id))
+                .copied()
+                && record.kind == entry.kind
+                && record.legacy_id == entry.legacy_id
+            {
+                placed.insert((record.kind.as_str(), record.legacy_id.as_str()), record);
+            }
+        }
     }
     // `import::apply` lists the plan's quarantine first, then each record, in order.
     let expected: Vec<(&str, &str, &str, Expected<'_>)> = plan
@@ -84,7 +105,7 @@ pub fn verify(source: &[u8], manifest: &ImportManifest, imports: &LegacyImports)
                 r.kind.as_str(),
                 r.legacy_id.as_str(),
                 r.source.as_str(),
-                Expected::Record(&r.body),
+                Expected::Record(r),
             )
         }))
         .collect();
@@ -128,27 +149,45 @@ pub fn verify(source: &[u8], manifest: &ImportManifest, imports: &LegacyImports)
                     "the file quarantines it ({reason}) but the manifest placed it"
                 ));
             }
-            (Expected::Record(body), EntryStatus::Imported | EntryStatus::Already) => {
+            (Expected::Record(expected), EntryStatus::Imported | EntryStatus::Already) => {
                 let stored = entry
                     .authority_id
                     .as_deref()
                     .and_then(|id| by_id.get(id).copied());
                 match stored {
                     None => add("the manifest names no stored record".into()),
-                    Some(record) if &&record.body != body => add(format!(
-                        "stored record {} differs from the file's mapping",
-                        record.authority_id
-                    )),
-                    Some(_) => {}
+                    Some(record)
+                        if record.kind != **kind
+                            || record.legacy_id != **legacy_id
+                            || record.body != expected.body
+                            || record.manifest > manifest.id
+                            || (entry.status == EntryStatus::Imported
+                                && record.manifest != manifest.id) =>
+                    {
+                        add(format!(
+                            "stored record {} differs from the file's mapping (identity, origin or body)",
+                            record.authority_id
+                        ))
+                    }
+                    Some(record) => {
+                        placed.insert((*kind, *legacy_id), record);
+                    }
                 }
             }
-            (Expected::Record(body), EntryStatus::Quarantined) => {
-                let differs = entry
-                    .reason
-                    .strip_prefix("differs from the imported record ")
-                    .map(|id| by_id.get(id).is_none_or(|r| &&r.body != body));
-                let unresolved = entry.reason.starts_with("unresolved reference ");
-                if differs != Some(true) && !unresolved {
+            (Expected::Record(expected), EntryStatus::Quarantined) => {
+                let explanation = match placed.get(&(*kind, *legacy_id)) {
+                    Some(record) if record.body != expected.body => Some(format!(
+                        "differs from the imported record {}",
+                        record.authority_id
+                    )),
+                    Some(_) => None,
+                    None => expected
+                        .refs
+                        .iter()
+                        .find(|(kind, id)| !placed.contains_key(&(kind.as_str(), id.as_str())))
+                        .map(|(kind, id)| format!("unresolved reference {kind} {id}")),
+                };
+                if explanation.as_deref() != Some(&entry.reason) {
                     add(format!(
                         "quarantined for {:?}, which the file's mapping does not explain",
                         entry.reason
