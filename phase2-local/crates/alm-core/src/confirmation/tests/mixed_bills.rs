@@ -152,7 +152,14 @@ fn a_mixed_bill_is_listed_imaged_and_archived_with_one_line_per_item_and_crate()
         .bill_preview(Role::Owner, BILL, BalanceMode::AsOnBillDate)
         .unwrap();
     let labels: Vec<_> = preview.lines.iter().map(|l| l.label.clone()).collect();
-    assert_eq!(labels, [None, None, Some("Crate: Lime Twins".into())]);
+    assert_eq!(
+        labels,
+        [
+            Some("Synthetic Lime".into()),
+            Some("Synthetic Soda".into()),
+            Some("Crate: Lime Twins".into())
+        ]
+    );
     // `totQty`: 2 + 1 line quantities and 2 crates.
     assert_eq!(preview.items_quantity, 5);
     assert_eq!(

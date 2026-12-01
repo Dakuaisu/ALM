@@ -101,7 +101,6 @@ impl SalesAuthority for PgAuthority {
 fn authority() -> Option<PgAuthority> {
     let url = match std::env::var("ALM_PG_URL") {
         Ok(url) => url,
-        Err(std::env::VarError::NotPresent) => return None,
         Err(error) => panic!("invalid ALM_PG_URL: {error}"),
     };
     let mut client = Client::connect(&url, NoTls).expect("connect to test database");
@@ -143,6 +142,7 @@ fn sale(draft: u64, quantity: u32, price: i64) -> SaleIntent {
 }
 
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn trait_post_sale_replays_and_conflicts_against_the_schema() {
     let Some(mut pg) = authority() else { return };
     let request = RequestId::new("trait-request-1").unwrap();
@@ -173,6 +173,7 @@ fn trait_post_sale_replays_and_conflicts_against_the_schema() {
 }
 
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn trait_gst_allocation_is_idempotent_against_the_schema() {
     let Some(mut pg) = authority() else { return };
     let a = pg

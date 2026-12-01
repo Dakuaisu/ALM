@@ -375,7 +375,7 @@ fn a_revocation_seen_on_pull_purges_the_account_and_blocks_every_command() {
 }
 
 #[test]
-fn the_owner_can_point_this_device_at_a_rest_authority_and_back() {
+fn the_owner_can_configure_a_rest_authority_and_it_survives_restart() {
     let root = Root::new("device-rest");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     let form = |url: &str| crate::dev_authority::RestForm::new(url, "http://127.0.0.1:9", "");
@@ -427,14 +427,8 @@ fn the_owner_can_point_this_device_at_a_rest_authority_and_back() {
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     assert!(trial.signed_out());
     assert!(trial.render("bill").unwrap().contains("Sign in"));
-    trial.settings_rest_off().unwrap();
-    assert!(trial.rest.is_none() && !root.0.join("rest-authority.txt").exists());
-    assert!(
-        trial
-            .render("settings")
-            .unwrap()
-            .contains("built-in authority simulation")
-    );
+    assert!(trial.settings_rest_off().is_err());
+    assert!(trial.rest.is_none() && root.0.join("rest-authority.txt").exists());
 }
 
 #[test]

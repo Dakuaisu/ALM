@@ -29,10 +29,25 @@ impl State<'_, crate::AppState> {
         Ok(State { inner, access })
     }
     pub(crate) fn lock(&self) -> Result<std::sync::MutexGuard<'_, crate::Trial>, String> {
-        let trial = self
-            .inner
-            .lock()
-            .map_err(|_| "app state poisoned".to_owned())?;
+        let trial = match self.inner.lock() {
+            Ok(trial) => trial,
+            Err(poisoned) => {
+                let mut trial = poisoned.into_inner();
+                trial.reset_screen_state();
+                trial.posted = crate::device::Posted::empty()?;
+                self.inner.clear_poison();
+                if trial.rest_config.is_some() || trial.rest.is_some() {
+                    trial.session = None;
+                    trial.rest = None;
+                    trial.resume_pending = false;
+                    trial.message =
+                        "A command stopped unexpectedly. Sign in again to continue.".into();
+                } else {
+                    trial.refresh()?;
+                }
+                trial
+            }
+        };
         crate::session_policy::authorize(&trial, self.access)?;
         Ok(trial)
     }
@@ -79,6 +94,23 @@ impl<'de> Deserialize<'de> for IpcDraft {
 mod tests {
     use super::IpcId;
     use tauri::ipc::InvokeResponseBody;
+
+    #[test]
+    fn later_commands_recover_from_a_panicking_command() {
+        let root = crate::screen_tests::Root::new("command-recovery");
+        let trial = crate::Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+        let state = std::sync::Mutex::new(trial);
+        let command = super::State::for_test(&state, "screen").unwrap();
+        let result = crate::with(&command, "stock", |_| -> Result<(), String> {
+            panic!("synthetic failure")
+        });
+        assert!(result.unwrap_err().contains("stopped unexpectedly"));
+        assert!(
+            crate::with(&command, "stock", |_| Ok(()))
+                .unwrap()
+                .contains("Synthetic Lime")
+        );
+    }
 
     #[test]
     fn decimal_id_strings_preserve_all_64_bits() {

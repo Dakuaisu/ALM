@@ -1,7 +1,7 @@
 //! Small commands: screen switch, start, role switch, Dashboard period, Rate List, print, share.
 use crate::ipc::State;
 
-use crate::{AppState, gst_print, ipc, refusal, text, with};
+use crate::{AppState, gst_print, ipc, refusal, with};
 
 // Commands run off the UI thread (`async`): a SQLite fsync on a slow device disk
 // otherwise blocks Android's input thread and triggers an ANR.
@@ -98,16 +98,18 @@ pub fn start(
     today: String,
     offset: Option<i32>,
 ) -> Result<String, String> {
-    let today = today
-        .parse()
-        .map_err(|_| "The device date is not a valid date.".to_owned())?;
-    let offset = offset.unwrap_or(0);
-    if !(-14 * 60..=14 * 60).contains(&offset) {
-        return Err("The device time zone is not valid.".into());
-    }
     with(&state, "bill", |trial| {
-        trial.today = Some(today);
-        trial.utc_offset_minutes = offset;
+        if trial.rehearsal.is_none() {
+            let today = today
+                .parse()
+                .map_err(|_| "The device date is not a valid date.".to_owned())?;
+            let offset = offset.unwrap_or(0);
+            if !(-14 * 60..=14 * 60).contains(&offset) {
+                return Err("The device time zone is not valid.".into());
+            }
+            trial.today = Some(today);
+            trial.utc_offset_minutes = offset;
+        }
         if std::mem::take(&mut trial.resume_pending)
             && let Err(error) = trial.resume_session()
         {
@@ -133,11 +135,11 @@ pub fn review_role(state: State<'_, AppState>, owner: bool) -> Result<String, St
 }
 
 /// Opens the platform print dialog for the current page; its print CSS keeps only the invoice.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn print_page(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
-    let _trial = state.lock()?;
+    drop(state.lock()?);
     #[cfg(desktop)]
-    return window.print().map_err(text);
+    return window.print().map_err(crate::text);
     #[cfg(mobile)]
     {
         let _ = window;

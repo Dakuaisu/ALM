@@ -136,18 +136,29 @@ fn older_gst_archives_restore_with_save_defaults() {
                 &bill.cust_addr,
                 &bill.transporter,
             ],
-            [
-                "Uttar Pradesh",
-                "09",
-                "Uttar Pradesh",
-                "09",
-                "Cash",
-                "No",
-                "",
-                ""
-            ]
+            ["", "", "", "", "Cash", "No", "", ""]
         );
         assert_eq!((bill.customer_id.as_deref(), bill.created), (None, 0));
+        assert_eq!(
+            bill.jurisdiction(),
+            alm_core::confirmation::GstJurisdiction::Inter
+        );
+        let round_trip =
+            alm_core::confirmation::GstBill::from_record_text(&bill.to_record_text().unwrap())
+                .unwrap();
+        assert_eq!(round_trip, *bill);
+        restored
+            .emit_standalone_gst(OWNER, bill.id, &mut |invoice| {
+                assert_eq!(invoice.totals.igst, invoice.totals.tax);
+                assert_eq!(
+                    (
+                        invoice.totals.cgst.minor_units(),
+                        invoice.totals.sgst.minor_units()
+                    ),
+                    (0, 0)
+                );
+            })
+            .unwrap();
         for line in &bill.lines {
             assert_eq!(
                 (

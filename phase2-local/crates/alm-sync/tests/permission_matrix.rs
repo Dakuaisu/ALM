@@ -68,10 +68,9 @@ fn the_sql_matrix_in_the_migrations_is_the_core_table() {
 }
 
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn the_live_schema_holds_the_core_matrix() {
-    let Ok(url) = std::env::var("ALM_PG_URL") else {
-        return;
-    };
+    let url = std::env::var("ALM_PG_URL").expect("set ALM_PG_URL to the disposable database");
     let mut client = postgres::Client::connect(&url, postgres::NoTls).unwrap();
     let rows: Vec<(String, bool)> = client
         .query(
@@ -253,6 +252,9 @@ fn every_intent() -> Vec<Intent> {
             reason: None,
             note: None,
             on_hand: 50,
+            loose: Some(0),
+            on_hand_pieces: None,
+            pack: None,
         },
         Intent::SaveGstBill { bill: "{}".into() },
         Intent::CancelGstBill { id: 1 },

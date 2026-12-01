@@ -153,12 +153,31 @@ fn l08_10_a_manager_opens_the_receive_form_of_an_existing_order() {
     let before = fixture.clone();
     let today = BillDate::new(2025, 1, 20).unwrap();
 
-    for id in [id, PurchaseOrderId(99)] {
-        assert_eq!(
-            fixture.open_purchase_receive_form(Role::Manager, id, today),
-            fixture.open_purchase_receive_form(Role::Owner, id, today)
-        );
-    }
+    let manager = fixture
+        .open_purchase_receive_form(Role::Manager, id, today)
+        .unwrap();
+    let owner = fixture
+        .open_purchase_receive_form(Role::Owner, id, today)
+        .unwrap();
+    assert!(owner.rows.iter().any(|row| row.rate.minor_units() > 0));
+    assert!(
+        manager
+            .rows
+            .iter()
+            .zip(&owner.rows)
+            .all(|(m, o)| m.remaining == o.remaining
+                && m.rate.minor_units() == 0
+                && !m.rate_editable)
+    );
+    assert!(fixture.purchase_orders(Role::Manager).is_err());
+    assert!(
+        fixture
+            .purchase_order_list(Role::Manager)
+            .unwrap()
+            .rows
+            .iter()
+            .all(|row| row.value.minor_units() == 0)
+    );
     assert_eq!(
         fixture.open_purchase_receive_form(Role::Manager, PurchaseOrderId(99), today),
         Err(ReceiveFormError::OrderNotFound)

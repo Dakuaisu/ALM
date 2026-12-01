@@ -454,7 +454,7 @@ fn displayed_amounts_parse_to_paise() {
 fn restored_archives_regenerate_bill_images_in_both_balance_modes() {
     use alm_core::confirmation::BalanceMode;
     use alm_core::preferences::Preference;
-    let (root, mut trial, party, soda, _) = owner_trial("archive-modes-a");
+    let (_root, mut trial, party, soda, _) = owner_trial("archive-modes-a");
     enter(
         &mut trial,
         &Case {
@@ -490,18 +490,18 @@ fn restored_archives_regenerate_bill_images_in_both_balance_modes() {
         for sale in &sales {
             live.push((
                 mode,
-                format!("sale-{}", sale.draft_id.value()),
+                format!("sale-{}", sale.draft_id),
                 trial.bill_image_png(sale.draft_id).unwrap().1,
             ));
         }
     }
     let backup = trial.backup_create().unwrap();
-    let bytes = std::fs::read(root.0.join("backups").join(&backup)).unwrap();
+    let bytes = std::fs::read(trial.backup_dir().join(&backup)).unwrap();
     drop(trial);
     let device_b = Root::new("archive-modes-b");
-    std::fs::create_dir_all(device_b.0.join("backups")).unwrap();
-    std::fs::write(device_b.0.join("backups").join(&backup), &bytes).unwrap();
     let mut other = Trial::open(&device_b.0, Some(day())).unwrap();
+    std::fs::create_dir_all(other.backup_dir()).unwrap();
+    std::fs::write(other.backup_dir().join(&backup), &bytes).unwrap();
     other.backup_restore(&backup).unwrap();
     let restored = device_b.0.join("restored").join(format!(
         "{}-restored-1.json",

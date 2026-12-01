@@ -65,6 +65,58 @@ fn posting_review_accepts_zero_and_half_rupee_without_posting() {
 }
 
 #[test]
+fn refused_crate_sales_leave_the_registered_review_usable() {
+    use super::{CrateSaleTerms, sell_crate};
+    use crate::confirmation::{CrateTemplate, RequestId};
+    use crate::{CrateComponent, SaleUnit};
+    let mut shop = fixture().unwrap();
+    let role = Role::Owner;
+    let date = DAY.parse().unwrap();
+    let customer = selected_customer();
+    let id = DraftId::new(1);
+    shop.register_draft(draft(customer.clone()).with_bill_date(Some(date)))
+        .unwrap();
+    let template = shop
+        .save_crate_template(
+            role,
+            CrateTemplate {
+                name: "Synthetic crate".into(),
+                price: Money::from_minor_units(20000),
+                components: vec![CrateComponent::new(
+                    ProductId::new(1),
+                    NonZeroU32::MIN,
+                    SaleUnit::Case,
+                )],
+            },
+        )
+        .unwrap();
+    let reviewed = shop
+        .review_named(role, id, Money::from_minor_units(0))
+        .unwrap();
+    let before = shop.clone();
+    for (count, paid) in [(1, 20001), (500, 0)] {
+        assert!(
+            sell_crate(
+                &mut shop,
+                &directory(),
+                role,
+                &CrateSaleTerms {
+                    draft: id,
+                    template,
+                    quantity: NonZeroU32::new(count).unwrap(),
+                    customer: &customer,
+                    date,
+                    paid: Money::from_minor_units(paid),
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(shop, before);
+    }
+    assert!(shop.confirm(role, RequestId::new(1), &reviewed).is_ok());
+}
+
+#[test]
 fn standalone_receipt_requires_positive_rupees() {
     let mut authority = fixture().unwrap();
     let before = authority.clone();

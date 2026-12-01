@@ -19,7 +19,7 @@ impl Trial {
         });
         let body = match tab {
             _ if self.revoked => format!(
-                r#"<div class="card" role="alert"><b>{}</b><div class="help">Nothing of this account is kept on the device. Choose another account:</div></div>{}"#,
+                r#"<div class="card" role="alert"><b>{}</b><div class="help">Choose another account:</div></div>{}"#,
                 crate::trial::REVOKED,
                 self.account_pills()
             ),
@@ -35,7 +35,7 @@ impl Trial {
                 _ => "this screen",
             }),
             "customers" => {
-                let stored = self.projected()?;
+                let stored = self.held_projection()?;
                 self.freshness(&stored)?
                     + &views::customers_screen(
                         self.screen_rows(&stored),
@@ -64,7 +64,7 @@ impl Trial {
             )?,
             "reorder" => views::reorder_screen(&self.posted, self.role()).map_err(refusal)?,
             "stock" => {
-                let stored = self.projected()?;
+                let stored = self.held_projection()?;
                 self.freshness(&stored)?
                     + &views::stock_screen(
                         self.screen_rows(&stored),
@@ -121,13 +121,17 @@ impl Trial {
                 let role = self.role();
                 let profile = alm_core::synthetic_read_model::BusinessProfile::default();
                 let reorder = match role {
-                    Role::Owner => self.reorder_default()?,
+                    Role::Owner => self
+                        .held_projection()?
+                        .snapshot
+                        .owner
+                        .map_or(5, |owner| owner.book.settings.reorder_default),
                     Role::Manager => 0,
                 };
                 let activity = match role {
                     Role::Owner => {
                         let mut rows = self
-                            .projected()?
+                            .held_projection()?
                             .snapshot
                             .owner
                             .map(|owner| owner.book.activity)
@@ -164,11 +168,15 @@ impl Trial {
                     });
                     views::backup_section(&self.backups(), restored.as_ref().map(|(n, s)| (*n, s)))
                         + &views::legacy_card(&self.legacy_files(), legacy)
-                        + &crate::dev_authority::card(
-                            &self.device_root,
-                            self.signed_in(),
-                            self.not_remembered,
-                        )
+                        + &if self.rehearsal.is_some() {
+                            String::new()
+                        } else {
+                            crate::dev_authority::card(
+                                &self.device_root,
+                                self.signed_in(),
+                                self.not_remembered,
+                            )
+                        }
                 } else {
                     String::new()
                 };
@@ -195,7 +203,7 @@ impl Trial {
                     .map_err(refusal)?
             }
             "sales" => {
-                let stored = self.projected()?;
+                let stored = self.held_projection()?;
                 let mut html = self.freshness(&stored)?;
                 if let Some(id) = self.sale_edit
                     && let Ok(role) = self.require(alm_core::permissions::Capability::EditSale)
@@ -213,7 +221,7 @@ impl Trial {
                 .map_err(refusal)?
             }
             "review" => {
-                let stored = self.projected()?;
+                let stored = self.held_projection()?;
                 let draft = self.current.as_ref().map(|(draft, _)| draft);
                 let role = self.role();
                 let priced = match draft {
@@ -308,14 +316,23 @@ impl Trial {
             .as_ref()
             .map_or(self.account.as_str(), alm_sync::GoTrueSession::email);
         Ok(format!(
-            r#"{}{}{}<template id="screen-theme" data-theme="{}"></template>{body}"#,
+            r#"{}{}{}<template id="screen-theme" data-theme="{}" data-privacy="{}"></template>{body}"#,
             views::tabs(tab),
             views::session_header(
                 Some((account, self.role())),
                 self.rest.as_ref().map(alm_sync::RestAuthority::base)
             ),
             views::notice(&message),
-            self.prefs.theme().data_theme()
+            self.prefs.theme().data_theme(),
+            if self
+                .prefs
+                .present_money(Money::from_minor_units(0))
+                .is_none()
+            {
+                "on"
+            } else {
+                "off"
+            }
         ))
     }
 }

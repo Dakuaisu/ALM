@@ -148,6 +148,10 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub(super) fn product_ids(&self) -> impl Iterator<Item = ProductId> + '_ {
+        self.product_order.iter().copied()
+    }
+
     pub(super) fn dead_stock_catalog(
         &self,
     ) -> impl Iterator<Item = (ProductId, StockQuantity, Option<&str>, Money)> + '_ {

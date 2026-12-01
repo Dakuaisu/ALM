@@ -1,7 +1,7 @@
 //! L11-02, traced to `ALM_Business_Manager.html` `adjustStock` (8184–8264) and `stockOf`
 //! (1129–1148). Legacy counts accept finite signed/fractional values, round the delta to
-//! hundredths, and use a modal snapshot of stock. This fixture accepts whole packets in
-//! `0..=u32::MAX` and uses submission-time stock. Fridge is display-only in both paths.
+//! hundredths, and use a modal snapshot of stock. This fixture counts exact pieces and
+//! optionally checks the reviewed stock and pack size. Fridge is display-only in both paths.
 //! The local FIFO layer for an increase is not a receipt or transfer and makes no claim
 //! about legacy valuation.
 
@@ -22,12 +22,14 @@ pub enum StockCountReason {
     Other,
 }
 
-/// Owner form submission. `counted` and any supplied `fridge` must be unsigned decimal
-/// packet counts after trimming. Omit `fridge` to leave the display count unchanged.
+/// Physical count submission. Blank loose pieces leave an unchanged packet count uncounted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhysicalCountInput<'a> {
     pub product: ProductId,
     pub counted: &'a str,
+    pub loose: Option<&'a str>,
+    pub on_hand_pieces: Option<u32>,
+    pub pack: Option<u32>,
     pub fridge: Option<&'a str>,
     pub date: BillDate,
     pub reason: Option<StockCountReason>,
@@ -48,6 +50,8 @@ pub struct StockCountMovement {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhysicalCount<'a> {
     pub on_hand: u32,
+    pub on_hand_pieces: u32,
+    pub pack: u32,
     pub fridge: u32,
     pub movements: &'a [StockCountMovement],
 }
@@ -58,6 +62,9 @@ pub enum PhysicalCountError {
     ProductNotFound,
     InvalidCount,
     InvalidFridgeCount,
+    StaleReview,
+    MissingLoosePieces,
+    InvalidLoosePieces,
     Overflow,
 }
 
@@ -92,7 +99,7 @@ impl ConfirmationFixture {
     /// Reads the current on-hand and fridge counts and the product's correction history.
     ///
     /// # Errors
-    /// Denies Manager before lookup; returns `ProductNotFound` for an unknown product.
+    /// Denies unauthorized roles before lookup; returns `ProductNotFound` for an unknown product.
     pub fn open_physical_count(
         &self,
         role: Role,
@@ -106,6 +113,8 @@ impl ConfirmationFixture {
             .ok_or(PhysicalCountError::ProductNotFound)?;
         Ok(PhysicalCount {
             on_hand: product.packets(),
+            on_hand_pieces: product.stock,
+            pack: product.pack.get(),
             fridge: product.physical_count.fridge,
             movements: &product.physical_count.movements,
         })
@@ -115,34 +124,56 @@ impl ConfirmationFixture {
     /// display independently and does not record a movement or invalidate cancel/undo.
     ///
     /// # Errors
-    /// Denies Manager before validation and lookup. Rejects invalid quantities, unknown
-    /// products, or movement epoch overflow without applying any changes.
+    /// Rejects stale snapshots, invalid quantities, unknown products, and overflow atomically.
     pub fn submit_physical_count(
         &mut self,
         role: Role,
         input: PhysicalCountInput<'_>,
     ) -> Result<(), PhysicalCountError> {
         require_owner(role)?;
-        let target = input
-            .counted
-            .trim()
-            .parse::<u32>()
-            .map_err(|_| PhysicalCountError::InvalidCount)?;
-        let fridge = input
-            .fridge
-            .map(|value| value.trim().parse::<u32>())
-            .transpose()
-            .map_err(|_| PhysicalCountError::InvalidFridgeCount)?;
         let product = self
             .catalog
             .products
             .get_mut(&input.product.value())
             .ok_or(PhysicalCountError::ProductNotFound)?;
+        if input
+            .on_hand_pieces
+            .is_some_and(|stock| stock != product.stock)
+            || input.pack.is_some_and(|pack| pack != product.pack.get())
+        {
+            return Err(PhysicalCountError::StaleReview);
+        }
+        let target = input
+            .counted
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| PhysicalCountError::InvalidCount)?;
         let from = product.packets();
-        let pieces = target
-            .checked_mul(product.pack.get())
-            .ok_or(PhysicalCountError::Overflow)?;
+        let loose = input.loose.map(str::trim).filter(|value| !value.is_empty());
+        let pieces = match loose {
+            None if product.pack.get() > 1 && target == from => product.stock,
+            None if product.pack.get() > 1 => return Err(PhysicalCountError::MissingLoosePieces),
+            value => {
+                let loose = match value {
+                    Some(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => text
+                        .parse::<u32>()
+                        .map_err(|_| PhysicalCountError::InvalidLoosePieces)?,
+                    Some(_) => return Err(PhysicalCountError::InvalidLoosePieces),
+                    None => 0,
+                };
+                target
+                    .checked_mul(product.pack.get())
+                    .and_then(|pieces| pieces.checked_add(loose))
+                    .ok_or(PhysicalCountError::Overflow)?
+            }
+        };
+        let fridge = input
+            .fridge
+            .map(|value| value.trim().parse::<u32>())
+            .transpose()
+            .map_err(|_| PhysicalCountError::InvalidFridgeCount)?;
         if pieces != product.stock {
+            let target = pieces / product.pack.get();
             let mut history = product.physical_count.piece_movements.clone();
             let mut known = (0..history.len())
                 .map(|index| {

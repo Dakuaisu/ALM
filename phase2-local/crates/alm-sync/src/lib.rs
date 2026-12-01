@@ -9,6 +9,8 @@ mod intent;
 #[cfg(feature = "local-authority")]
 mod local;
 mod rest;
+#[cfg(feature = "local-authority")]
+pub mod shop_day;
 pub mod wire;
 
 use alm_core::Role;
@@ -98,15 +100,19 @@ pub enum AuthorityError {
     /// No response: the command may or may not have committed. Resolve by status lookup
     /// or an explicit retry with the same request ID.
     Unavailable,
-    /// The account's session token was missing, expired or not accepted (HTTP 401 without a
-    /// command's code): nothing was committed; sign in again. Not a revocation.
+    /// A gateway refused the connection without issuing an authority denial.
+    GatewayAuth,
+    /// The session token was missing or PostgREST rejected it before running the command.
     SignedOut,
 }
 
 impl AuthorityError {
     /// True when nothing was committed and a retry with the same intent cannot succeed.
     pub const fn is_definite(&self) -> bool {
-        !matches!(self, Self::Unavailable)
+        !matches!(
+            self,
+            Self::Unavailable | Self::GatewayAuth | Self::SignedOut
+        )
     }
 }
 

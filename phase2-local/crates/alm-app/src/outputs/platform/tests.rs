@@ -140,3 +140,11 @@ fn image_command_without_web_share_saves_the_png_in_the_output_folder_and_return
         }
     }
 }
+#[test]
+fn whatsapp_handoff_accepts_an_encoded_link() {
+    assert!(super::whatsapp_link(
+        "https://wa.me/?text=Order%20request%20%26%20thanks"
+    ));
+    assert!(!super::whatsapp_link("https://wa.me/?text=Order request"));
+    assert!(!super::whatsapp_link("https://example.test/"));
+}

@@ -203,7 +203,11 @@ impl PgAuthority {
     pub fn connect(seed: &LocalAuthority) -> Option<Self> {
         let url = match std::env::var("ALM_PG_URL") {
             Ok(url) => url,
-            Err(std::env::VarError::NotPresent) => return None,
+            Err(std::env::VarError::NotPresent)
+                if std::env::var_os("ALM_REQUIRE_SERVER").is_none() =>
+            {
+                return None;
+            }
             Err(error) => panic!("invalid ALM_PG_URL: {error}"),
         };
         let mut client = Client::connect(&url, NoTls).expect("connect to test database");

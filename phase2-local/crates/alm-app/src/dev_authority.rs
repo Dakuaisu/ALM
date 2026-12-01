@@ -28,14 +28,76 @@ pub(crate) struct RestConfig {
     pub(crate) apikey: String,
 }
 
-pub(crate) fn read(device_root: &Path) -> Option<RestConfig> {
-    let text = std::fs::read_to_string(device_root.join(FILE)).ok()?;
-    let mut lines = text.lines().map(str::to_owned);
-    Some(RestConfig {
-        url: lines.next()?,
-        auth: lines.next()?,
-        apikey: lines.next().unwrap_or_default(),
-    })
+const URL_RULE: &str = "Enter HTTPS authority and sign-in URLs (HTTP is allowed only on loopback).";
+
+fn checked_base(input: &str) -> Result<tauri::Url, String> {
+    if input.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(URL_RULE.into());
+    }
+    let url = tauri::Url::parse(input).map_err(|_| URL_RULE)?;
+    let allowed = matches!(
+        (url.scheme(), url.host_str()),
+        ("https", Some(_)) | ("http", Some("127.0.0.1" | "[::1]" | "localhost"))
+    );
+    if !allowed
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(URL_RULE.into());
+    }
+    Ok(url)
+}
+
+pub(crate) fn read(device_root: &Path) -> Result<Option<RestConfig>, String> {
+    let body = match std::fs::read_to_string(device_root.join(FILE)) {
+        Ok(body) => body,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(text(error)),
+    };
+    let mut lines = body.lines();
+    let (url, auth) = (
+        lines.next().unwrap_or_default(),
+        lines.next().unwrap_or_default(),
+    );
+    let url = checked_base(url)?;
+    let auth = checked_base(auth)?;
+    Ok(Some(RestConfig {
+        url: url.as_str().trim_end_matches('/').into(),
+        auth: auth.as_str().trim_end_matches('/').into(),
+        apikey: lines.next().unwrap_or_default().into(),
+    }))
+}
+
+#[cfg(test)]
+#[test]
+fn development_connections_require_encryption_off_device() {
+    let root = crate::screen_tests::Root::new("authority-base-policy");
+    let mut trial = Trial::open(&root.0, None).unwrap();
+    for (rest, auth) in [
+        ("http://192.0.2.1:3000", "http://127.0.0.1:9"),
+        (
+            "https://authority.example.test/rest/v1",
+            "http://192.0.2.1:9999",
+        ),
+    ] {
+        assert!(trial.settings_rest(&RestForm::new(rest, auth, "")).is_err());
+    }
+    trial
+        .settings_rest(&RestForm::new(
+            "http://[::1]:3000",
+            "https://authority.example.test/auth/v1",
+            "",
+        ))
+        .unwrap();
+    assert!(trial.signed_out()); // only configuration; no network traffic
+    std::fs::write(
+        root.0.join(FILE),
+        "http://192.0.2.1:3000\nhttp://127.0.0.1:9\n",
+    )
+    .unwrap();
+    assert!(read(&root.0).is_err());
 }
 
 /// This device install's identity: in its request IDs and the authority's activity log. Made
@@ -56,7 +118,7 @@ pub(crate) fn device_id(device_root: &Path) -> Result<String, String> {
 
 /// 64 random bits from std only: the process's randomly keyed `RandomState` hashers over the
 /// time, the process ID and a stack address.
-fn random_u64() -> u64 {
+pub(crate) fn random_u64() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -79,7 +141,7 @@ pub(crate) fn card(
     signed_in: Option<(&str, Role)>,
     not_remembered: bool,
 ) -> String {
-    let config = read(device_root);
+    let config = read(device_root).ok().flatten();
     let mut status = match (&config, signed_in) {
         (None, _) => "Using the built-in authority simulation.".to_owned(),
         (Some(c), Some((email, role))) => format!(
@@ -115,7 +177,7 @@ const fn role_name(role: Role) -> &'static str {
 pub(crate) fn login_screen(config: &RestConfig, message: &str) -> String {
     let (email_input, password_input) = (crate::views::EMAIL_INPUT, crate::views::PASSWORD_INPUT);
     format!(
-        r#"<div class="card" style="max-width:420px;margin:24px auto"><div class="sectit">Sign in</div><p class="help">REST authority <b>{}</b> (development). Sign in with your own account; what you may do comes from the role the Owner gave it. This device keeps you signed in (in the system's credential store) until you sign out.</p>{}<form data-action="rest_login" data-payload="terms"><div class="field"><label>Email <input class="inp" name="email"{email_input} autocomplete="username" required></label></div><div class="field"><label>Password <input class="inp" name="password"{password_input} autocomplete="current-password" required></label></div><div class="row"><button class="btn primary" type="submit">Sign in</button><button class="btn" type="button" data-action="settings_rest_off_signed_out">Use the built-in simulation</button></div></form></div>"#,
+        r#"<div class="card" style="max-width:420px;margin:24px auto"><div class="sectit">Sign in</div><p class="help">REST authority <b>{}</b> (development). Sign in with your own account; what you may do comes from the role the Owner gave it. This device keeps you signed in (in the system's credential store) until you sign out.</p>{}<form data-action="rest_login" data-payload="terms"><div class="field"><label>Email <input class="inp" name="email"{email_input} autocomplete="username" required></label></div><div class="field"><label>Password <input class="inp" name="password"{password_input} autocomplete="current-password" required></label></div><div class="row"><button class="btn primary" type="submit">Sign in</button></div></form></div>"#,
         esc(&config.url),
         if message.is_empty() {
             String::new()
@@ -179,7 +241,7 @@ impl LoginForm {
 const SESSION_ENDED: &str = "Your session ended: sign in again.";
 
 /// The account signed in last (its user ID; not a secret): whose refresh token to resume with.
-const SIGNED_IN: &str = "signed-in-account.txt";
+pub(crate) const SIGNED_IN: &str = "signed-in-account.txt";
 /// Shown when the platform credential store refused the refresh token.
 pub(crate) const NOT_REMEMBERED: &str = "This device could not store the sign-in securely, so this session will not be remembered: you will sign in again after the app closes.";
 
@@ -214,13 +276,30 @@ impl Trial {
     /// Before talking to the REST authority: refuses while signed out, and presents a fresh
     /// token (refreshed near expiry). A refresh the auth service refuses ends the session.
     pub(crate) fn session_token(&mut self) -> Result<(), String> {
+        self.update_session_token(false)
+    }
+
+    pub(crate) fn renew_session_token(&mut self) -> Result<(), String> {
+        self.update_session_token(true)
+    }
+
+    fn update_session_token(&mut self, renew: bool) -> Result<(), String> {
         if self.signed_out() {
             return Err("Sign in first.".into());
         }
         let Some(session) = self.session.as_mut() else {
-            return Ok(());
+            return if renew {
+                Err("Sign in first.".into())
+            } else {
+                Ok(())
+            };
         };
-        match session.access_token() {
+        let answer = if renew {
+            session.renew_access_token()
+        } else {
+            session.access_token()
+        };
+        match answer {
             Ok(token) => {
                 let token = token.to_owned();
                 let role = self.role();
@@ -229,11 +308,15 @@ impl Trial {
                 }
                 self.keep_refresh_token()
             }
-            // Offline: the request will find no answer either.
-            Err(AuthError::Unavailable) => Ok(()),
-            Err(AuthError::Refused(_) | AuthError::Invalid) => {
-                self.end_session(SESSION_ENDED)?;
-                Err(SESSION_ENDED.into())
+            // An unexpected/transient reply is not a refusal. The old token may still work
+            // on the proactive path. On a requested renewal it is already known not to work.
+            Err(AuthError::Unavailable | AuthError::Invalid) if !renew => Ok(()),
+            Err(AuthError::Unavailable | AuthError::Invalid) => {
+                Err("No answer from the sign-in service. Try again when it answers.".into())
+            }
+            Err(AuthError::Refused(_)) => {
+                self.end_session(SESSION_ENDED);
+                Err(self.message.clone())
             }
         }
     }
@@ -248,20 +331,21 @@ impl Trial {
     }
 
     pub(crate) fn settings_rest(&mut self, form: &RestForm) -> Result<(), String> {
+        if self.rehearsal.is_some() {
+            return Err("The shop-day rehearsal is offline only.".into());
+        }
         self.require_owner()?;
         let url = form.url.trim();
         let auth = form.auth.trim();
-        let http = |u: &str| u.starts_with("http://") || u.starts_with("https://");
-        if !http(url) || !http(auth) {
-            return Err("Enter the http(s) REST URL and sign-in URL.".into());
-        }
+        checked_base(url)?;
+        checked_base(auth)?;
         let fields = [url, auth, form.apikey.trim()];
         if fields.iter().any(|f| f.contains(['\n', '\r'])) {
             return Err("Enter each value on one line.".into());
         }
         std::fs::write(self.device_root.join(FILE), fields.join("\n") + "\n").map_err(text)?;
-        self.end_session("This device now uses the REST authority (development): sign in.")?;
-        self.rest_config = read(&self.device_root);
+        self.end_session("This device now uses the REST authority (development): sign in.");
+        self.rest_config = read(&self.device_root)?;
         self.rest = None;
         self.projection.clear().map_err(text)?;
         self.posted = crate::device::Posted::empty()?;
@@ -269,21 +353,27 @@ impl Trial {
     }
 
     pub(crate) fn settings_rest_off(&mut self) -> Result<(), String> {
-        if !self.signed_out() {
-            self.require_owner()?;
+        if self.rehearsal.is_some() {
+            return Err("The shop-day rehearsal is offline only.".into());
         }
+        self.require_owner()?;
         match std::fs::remove_file(self.device_root.join(FILE)) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(text(error)),
         }
-        self.end_session("")?;
+        self.end_session("");
+        let cleanup_message = self.message.clone();
         self.rest_config = None;
         if self.account != crate::trial::ACCOUNT {
-            self.switch_account(crate::trial::ACCOUNT)?;
+            self.switch_account(crate::trial::ACCOUNT)
+                .map_err(|error| format!("{error} {cleanup_message}"))?;
         }
         self.owner = true;
-        self.use_authority(None, "This device uses the built-in authority simulation.")
+        let result =
+            self.use_authority(None, "This device uses the built-in authority simulation.");
+        self.message = format!("{} {}", self.message, cleanup_message.trim());
+        result.map_err(|error| format!("{error} {cleanup_message}"))
     }
 
     /// Signs a person in: their token's role decides what this device may do, and their
@@ -381,18 +471,16 @@ impl Trial {
             },
             Ok(session) => {
                 let _ = session.sign_out();
-                self.forget_credentials(&account)?;
-                SESSION_ENDED.clone_into(&mut self.message);
+                self.end_session(SESSION_ENDED);
                 Ok(())
             }
-            Err(AuthError::Unavailable) => {
+            Err(AuthError::Unavailable | AuthError::Invalid) => {
                 "No answer from the sign-in service: sign in again when it answers."
                     .clone_into(&mut self.message);
                 Ok(())
             }
-            Err(AuthError::Refused(_) | AuthError::Invalid) => {
-                self.forget_credentials(&account)?;
-                SESSION_ENDED.clone_into(&mut self.message);
+            Err(AuthError::Refused(_)) => {
+                self.end_session(SESSION_ENDED);
                 Ok(())
             }
         }
@@ -431,16 +519,18 @@ impl Trial {
     /// Deletes `account`'s stored refresh token and the signed-in marker. When this session's
     /// token never reached the store, a store that cannot be reached is not an error.
     pub(crate) fn forget_credentials(&mut self, account: &str) -> Result<(), String> {
-        if let Err(error) = self.credentials.delete(account)
-            && !self.not_remembered
-        {
-            return Err(error);
-        }
-        self.saved_refresh = None;
-        match std::fs::remove_file(self.device_root.join(SIGNED_IN)) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(text(error)),
+        let marker = self.remove_sign_in_marker();
+        let token = self.credentials.delete(account).or_else(|error| {
+            if self.not_remembered {
+                Ok(())
+            } else {
+                Err(format!("remove stored refresh token: {error}"))
+            }
+        });
+        match (marker, token) {
+            (Err(a), Err(b)) => Err(format!("remove sign-in marker: {a}; {b}")),
+            (Err(error), Ok(())) => Err(format!("remove sign-in marker: {error}")),
+            (Ok(()), result) => result,
         }
     }
 
@@ -448,37 +538,23 @@ impl Trial {
     /// from this device, as a revocation does; its drafts and queued actions stay in its own
     /// tables for its next sign-in.
     pub(crate) fn rest_logout(&mut self) -> Result<(), String> {
-        self.end_session("Signed out. Sign in to continue.")
+        if self.rest_config.is_none() && self.session.is_none() && self.rest.is_none() {
+            return Err("This device uses the built-in simulation.".into());
+        }
+        self.end_session("Signed out. Sign in to continue.");
+        Ok(())
     }
 
-    pub(crate) fn end_session(&mut self, message: &str) -> Result<(), String> {
-        if let Some(session) = self.session.take() {
-            self.forget_credentials(session.user_id())?;
-            let _ = session.sign_out();
-            // The open file is purged in place (Windows refuses to delete an open file); the
-            // other role's file is deleted.
-            let other = match self.projection.role() {
-                Role::Owner => Role::Manager,
-                Role::Manager => Role::Owner,
-            };
-            alm_store::ProjectionStore::remove_scoped(&self.device_root, &self.account, other)
-                .map_err(text)?;
-            self.projection.purge().map_err(text)?;
-            self.projection = alm_store::ProjectionStore::open_scoped(
-                &self.device_root,
-                &self.account,
-                self.role(),
-            )
-            .map_err(text)?;
-            self.posted = crate::device::Posted::empty()?;
-            self.current = None;
-            self.reviewed = None;
-            self.posting.invalidate();
-            self.legacy = None;
+    pub(crate) fn end_session(&mut self, message: &str) {
+        if self.rehearsal.is_none()
+            || self.session.is_some()
+            || self.rest_config.is_some()
+            || self.rest.is_some()
+        {
+            self.leave_session(message, false);
+        } else {
+            message.clone_into(&mut self.message);
         }
-        self.rest = None;
-        message.clone_into(&mut self.message);
-        Ok(())
     }
 }
 
@@ -490,11 +566,6 @@ pub fn settings_rest(state: State<'_, AppState>, terms: RestForm) -> Result<Stri
 #[tauri::command(async)]
 pub fn settings_rest_off(state: State<'_, AppState>) -> Result<String, String> {
     with(&state, "settings", Trial::settings_rest_off)
-}
-
-#[tauri::command(async)]
-pub fn settings_rest_off_signed_out(state: State<'_, AppState>) -> Result<String, String> {
-    with(&state, "review", Trial::settings_rest_off)
 }
 
 #[tauri::command(async)]

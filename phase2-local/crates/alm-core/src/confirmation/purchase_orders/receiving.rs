@@ -84,6 +84,11 @@ impl ConfirmationFixture {
                 continue;
             };
             let rate = input.rate;
+            let receipt_rate = if request.role == Role::Manager {
+                line.line.rate
+            } else {
+                rate
+            };
             if rate.minor_units() > 0 {
                 line.line.rate = rate;
             }
@@ -105,8 +110,12 @@ impl ConfirmationFixture {
                     .pack;
                 inventory = ReceiptInventory::Applied(product.id, pack);
                 let before = catalog
-                    .stock(product.id)
+                    .stock_pieces(product.id)
                     .ok_or(PurchaseError::InvalidReceipt)?;
+                let added = quantity
+                    .get()
+                    .checked_mul(pack.get())
+                    .ok_or(PurchaseError::ReceiptOverflow)?;
                 let cost = match purchases
                     .costs
                     .iter_mut()
@@ -131,8 +140,8 @@ impl ConfirmationFixture {
                     previous
                 };
                 let total = i128::from(before) * i128::from(previous)
-                    + i128::from(quantity.get()) * i128::from(incoming);
-                let count = i128::from(before) + i128::from(quantity.get());
+                    + i128::from(added) * i128::from(incoming);
+                let count = i128::from(before) + i128::from(added);
                 cost.average = Money::from_minor_units(
                     i64::try_from((total + count / 2) / count)
                         .map_err(|_| PurchaseError::ReceiptOverflow)?,
@@ -173,7 +182,7 @@ impl ConfirmationFixture {
             line.receipts.push(PurchaseReceipt {
                 date: request.date.unwrap_or(request.today),
                 quantity,
-                rate,
+                rate: receipt_rate,
             });
             any = true;
         }

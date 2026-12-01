@@ -69,6 +69,7 @@ struct RoleLog {
 pub struct Tracker {
     keep: u64,
     roles: BTreeMap<String, RoleLog>,
+    manager_day: Option<alm_core::BillDate>,
 }
 
 impl Default for Tracker {
@@ -82,6 +83,14 @@ impl Tracker {
         Self {
             keep,
             roles: BTreeMap::new(),
+            manager_day: None,
+        }
+    }
+
+    pub(crate) fn manager_day(&mut self, today: alm_core::BillDate) {
+        if self.manager_day != Some(today) {
+            self.roles.remove("manager");
+            self.manager_day = Some(today);
         }
     }
 

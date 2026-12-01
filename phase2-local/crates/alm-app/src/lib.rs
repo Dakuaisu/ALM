@@ -63,6 +63,7 @@ mod session_policy_tests;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
+mod shop_day;
 mod stock;
 mod suppliers;
 #[cfg(test)]
@@ -100,13 +101,26 @@ fn with<T>(
     tab: &str,
     change: impl FnOnce(&mut Trial) -> Result<T, String>,
 ) -> Result<String, String> {
-    let mut trial = state.lock()?;
-    change(&mut trial)?;
-    trial.render(tab)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut trial = state.lock()?;
+        change(&mut trial)?;
+        trial.render(tab)
+    }))
+    .unwrap_or_else(|_| {
+        Err("The command stopped unexpectedly. Check its status before retrying.".into())
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let rehearsal = shop_day::Run::from_launch().expect("invalid offline rehearsal launch");
+    let mut context = tauri::generate_context!();
+    if let Some(run) = &rehearsal {
+        for window in &mut context.config_mut().app.windows {
+            window.incognito = true;
+            window.data_directory = Some(run.root.join("webview"));
+        }
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(
@@ -117,7 +131,13 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.plugin(credentials::plugin());
     builder
-        .setup(|app| {
+        .setup(move |app| {
+            if let Some(run) = rehearsal {
+                let root = run.root.clone();
+                let trial = Trial::open_shop_day(&root, run)?;
+                app.manage(Mutex::new(trial));
+                return Ok(());
+            }
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
             let mut trial = Trial::open(&root, None).inspect_err(|error| {
@@ -162,7 +182,6 @@ pub fn run() {
                 commands::review_role,
                 dev_authority::settings_rest,
                 dev_authority::settings_rest_off,
-                dev_authority::settings_rest_off_signed_out,
                 dev_authority::rest_login,
                 dev_authority::rest_logout,
                 device::account::outbox_check,
@@ -187,6 +206,7 @@ pub fn run() {
                 settings::settings_privacy,
                 backup::backup_create,
                 backup::backup_restore,
+                backup::backup_share,
                 receipts::receipt_save,
                 customers::customers_filter,
                 customers::customer_open,
@@ -272,6 +292,6 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running the ALM trial");
 }

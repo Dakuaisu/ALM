@@ -146,17 +146,29 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
             lines,
             remaining,
         } => {
-            let receive = Intent::ReceivePurchaseOrder {
-                po: *po,
-                date: *date,
-                today: *today,
-                lines: lines
-                    .iter()
-                    .map(|q| (*q, alm_core::Money::from_minor_units(0)))
-                    .collect(),
-                remaining: remaining.clone(),
-            };
-            apply(state, &receive)
+            let id = order_id(state, *po)?;
+            check_remaining(state, id, remaining)?;
+            let lines: Vec<_> = lines
+                .iter()
+                .map(|quantity| ReceiveLine {
+                    quantity: *quantity,
+                    rate: alm_core::Money::from_minor_units(0),
+                })
+                .collect();
+            let result = state
+                .fixture
+                .receive_purchase_order(ReceiveRequest {
+                    role: alm_core::Role::Manager,
+                    id,
+                    date: *date,
+                    today: *today,
+                    lines: &lines,
+                })
+                .map_err(|e| said(e.to_string()))?;
+            match result.warning() {
+                Some(warning) => Err(said(warning)),
+                None => Ok(Outcome::Done),
+            }
         }
         Intent::ClosePurchaseOrder { po, remaining } => {
             let id = order_id(state, *po)?;

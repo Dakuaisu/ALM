@@ -16,7 +16,7 @@ pub(crate) enum Access {
 
 pub(crate) fn classify(command: &str) -> Option<Access> {
     let capability = match command {
-        "start" | "screen" | "rest_login" | "rest_logout" | "settings_rest_off_signed_out" => {
+        "start" | "screen" | "rest_login" | "rest_logout" => {
             return Some(Access::Public);
         }
         "account_switch" => return Some(Access::Switch),
@@ -49,7 +49,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "print_open" => C::PrintEstimate,
         "print_page" => C::PrintBill,
         "settings_profile" => C::Settings,
-        "backup_create" | "backup_restore" => C::Backup,
+        "backup_create" | "backup_restore" | "backup_share" => C::Backup,
         "receipt_save" | "receipt_customer_search" => C::RecordReceipt,
         "customers_filter" | "customer_close" => C::Customers,
         "customer_edit" | "customer_save" => C::SaveCustomer,

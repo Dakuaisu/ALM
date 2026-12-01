@@ -75,6 +75,9 @@ fn count(fixture: &mut ConfirmationFixture, product: ProductId, input: (u8, &str
             PhysicalCountInput {
                 product,
                 counted,
+                loose: Some("0"),
+                on_hand_pieces: None,
+                pack: None,
                 fridge,
                 date: date(day),
                 reason: None,

@@ -23,7 +23,19 @@ impl ConfirmationFixture {
                 || self.current_sales.values().any(|(review, _, _)| {
                     review.draft.lines().iter().any(|l| l.product_id() == id)
                 });
-        if on_bill {
+        let pending_po = self
+            .purchase_orders(role)
+            .map_err(|_| ProductEntryError::AccessDenied)?
+            .iter()
+            .flat_map(|order| &order.items)
+            .any(|line| line.line.product_id == Some(id) && line.remaining() > 0);
+        let in_crate = self.crate_templates.saved_templates().any(|(_, template)| {
+            template
+                .components
+                .iter()
+                .any(|component| component.product == id)
+        });
+        if on_bill || pending_po || in_crate {
             return Err(ProductEntryError::ProductInUse);
         }
         let revision = self

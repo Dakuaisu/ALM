@@ -16,3 +16,4 @@ fn local() -> Option<LocalAuthority> {
 }
 
 conformance_tests!(local());
+legacy_conformance_tests!(local());

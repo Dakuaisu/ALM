@@ -1,6 +1,6 @@
 //! Opt-in differential suite: every scenario runs the same commands through the core's
 //! `LocalAuthority` and the dev Postgres authority and fails on any difference in outcome or
-//! effect. Set `ALM_PG_URL` (as for `conformance_postgres`); without it every test returns early.
+//! effect. Run with the server suite against a disposable local `ALM_PG_URL`.
 #![forbid(unsafe_code)]
 
 mod conformance;
@@ -25,6 +25,7 @@ fn created(outcome: Option<Outcome>) -> u64 {
 /// Batch 1: one customer, a part-paid bill, a separately dated online receipt, Cash Book
 /// closes, cancellation (the receipt survives), restore and cancel again.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn batch1() {
     let Some(mut p) = Pair::new("batch1") else {
         return;
@@ -98,6 +99,7 @@ fn batch1() {
 /// Batch 2: products, quotes, a purchase order received in parts at changed rates, close
 /// remaining, crates, godown rows, stock counts and a bill spanning received lots.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn batch2() {
     let Some(mut p) = Pair::new("batch2") else {
         return;
@@ -273,6 +275,7 @@ fn batch2() {
 /// Batch 4: a posted bill with a loading charge, a receipt, a Cash Book close edited and
 /// deleted, and a walk-in bill.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn batch4() {
     let Some(mut p) = Pair::new("batch4") else {
         return;
@@ -337,6 +340,7 @@ fn batch4() {
 
 /// Milestone C: a Manager is denied every command and sees only the catalog; the Owner posts.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn milestone_c() {
     let Some(mut p) = Pair::new("milestone_c") else {
         return;
@@ -366,6 +370,7 @@ fn milestone_c() {
 /// L14: opening balances (dated, advance, cleared), receipts with half rupees, a part-paid
 /// bill edited down, and a cancelled fully paid bill.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn l14_ledger() {
     let Some(mut p) = Pair::new("l14") else {
         return;
@@ -428,6 +433,7 @@ fn l14_ledger() {
 
 /// L15: Cash Book day closes with paise, an edit, a delete and an unknown row.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn l15_cashbook() {
     let Some(mut p) = Pair::new("l15") else {
         return;
@@ -445,6 +451,7 @@ fn l15_cashbook() {
 /// edits up and down, cancel and restore, a count down, and a crate repeating a product, its
 /// bills edited, cancelled and restored.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn l10_crate_fifo() {
     // A Lime piece is half a packet under these checkout terms.
     let Some(mut p) = Pair::new_with("l10", |shop| {
@@ -652,6 +659,7 @@ fn l10_crate_fifo() {
 /// the lines, OPEN-010), across a fresh dated layer at another cost; the rejections; edits of
 /// lines and crates up and down; cancel, edit while cancelled, restore; a loading charge.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn l10_mixed_bills() {
     // A Lime piece is half a packet under these checkout terms.
     let Some(mut p) = Pair::new_with("l10_mixed", |shop| {
@@ -833,6 +841,7 @@ fn l10_mixed_bills() {
 /// `packetQty || 1`): a crate sale, a mixed bill with loading, edits up and down, cancel and
 /// restore, and a piece demand beside a case demand of the same product.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn piece_crates_without_pack_terms() {
     let Some(mut p) = Pair::new("piece_crates") else {
         return;
@@ -915,6 +924,7 @@ fn piece_crates_without_pack_terms() {
 /// rows with no item line, with and without loading, a shortage, edits up and down, a refused
 /// edit below the amount paid, cancel and restore of the bill moved last.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn crate_only_bills() {
     let Some(mut p) = Pair::new("crate_only") else {
         return;
@@ -1022,6 +1032,7 @@ fn crate_only_bills() {
 /// Partial PO: two lines received in parts with a backdated date and a kept rate, a stale
 /// receipt, an over-receipt, close remaining and a receipt after closing.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn partial_po() {
     let Some(mut p) = Pair::new("partial_po") else {
         return;
@@ -1081,6 +1092,7 @@ fn partial_po() {
 
 /// Standalone GST bills: numbers, save, cancel, delete (frees the top number) and import.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn gst_bills() {
     let Some(mut p) = Pair::new("gst") else {
         return;
@@ -1116,43 +1128,54 @@ fn gst_bills() {
 /// changed one record (quarantined, no duplicate); the manifests, records and quarantine are
 /// identical, and so is the reconciliation report computed from each authority's rows.
 #[test]
-fn legacy_import() {
-    use alm_core::legacy::{LegacyBackup, MigrateClock, live_numbers, reconcile};
+#[ignore = "requires local ALM_PG_URL"]
+fn legacy_import_original_backups() {
+    use alm_core::legacy::{LegacyBackup, live_numbers, reconcile};
     let Some(mut p) = Pair::new("legacy") else {
         return;
     };
-    let clock = MigrateClock {
-        now_ms: 1_767_900_000_000,
-        today: "2026-01-08",
-    };
-    let a = LegacyBackup::parse(conformance::LEGACY_A, clock).unwrap();
-    let b = LegacyBackup::parse(conformance::LEGACY_B, clock).unwrap();
+    let a = LegacyBackup::parse_for_import(conformance::LEGACY_A).unwrap();
+    let b = LegacyBackup::parse_for_import(conformance::LEGACY_B).unwrap();
     let edited_text = String::from_utf8(conformance::LEGACY_A.to_vec())
         .unwrap()
         .replace("\"amount\": 91,", "\"amount\": 92,");
-    let edited = LegacyBackup::parse(edited_text.as_bytes(), clock).unwrap();
-    let source = |backup: &LegacyBackup| {
-        [
-            conformance::LEGACY_A,
-            conformance::LEGACY_B,
-            edited_text.as_bytes(),
-        ]
-        .into_iter()
-        .find(|bytes| alm_core::legacy::sha256_hex(bytes) == backup.digest)
-        .map(|bytes| String::from_utf8(bytes.to_vec()).unwrap())
-        .unwrap()
-    };
-    let import = |backup: &LegacyBackup| {
-        let mut plan = alm_core::legacy::import::plan(backup);
-        plan.source = source(backup);
-        Intent::ImportLegacy(Box::new(plan))
-    };
-    assert_eq!(created(p.owner("import a", &import(&a))), 1);
-    assert_eq!(created(p.owner("import a again", &import(&a))), 1);
-    assert_eq!(created(p.owner("import edited a", &import(&edited))), 2);
-    assert_eq!(created(p.owner("import b", &import(&b))), 3);
+    let edited = LegacyBackup::parse_for_import(edited_text.as_bytes()).unwrap();
+    let import_a = conformance::legacy_plan(conformance::LEGACY_A);
+    let (_, mut altered) = alm_core::legacy::import::plan_file(conformance::LEGACY_A).unwrap();
+    altered.quarantine[0].reason = "Different reason".into();
+    assert!(
+        p.owner(
+            "refuse changed quarantine",
+            &Intent::ImportLegacy(Box::new(altered))
+        )
+        .is_none()
+    );
+    assert!(p.core().owner.unwrap().book.legacy.manifests.is_empty());
+    assert!(p.sql_book().legacy.manifests.is_empty());
+    assert_eq!(created(p.owner("import a", &import_a)), 1);
+    assert_eq!(created(p.owner("import a again", &import_a)), 1);
+    assert_eq!(
+        created(p.owner(
+            "import edited a",
+            &conformance::legacy_plan(edited_text.as_bytes())
+        )),
+        2
+    );
+    assert_eq!(
+        created(p.owner("import b", &conformance::legacy_plan(conformance::LEGACY_B))),
+        3
+    );
     let core = p.core().owner.unwrap().book;
     let sql = p.sql_book();
+    assert_eq!(
+        core.legacy.manifests[0].count(alm_core::legacy::import::EntryStatus::Quarantined),
+        4
+    );
+    assert_eq!(
+        core.legacy.manifests[2].count(alm_core::legacy::import::EntryStatus::Quarantined),
+        3,
+        "B has two source quarantines and a meta conflict with previously imported A"
+    );
     for (backup, id) in [(&a, 1), (&edited, 2), (&b, 3)] {
         let from_core = reconcile(backup, &core.legacy, id, live_numbers(&core)).unwrap();
         let from_sql = reconcile(backup, &sql.legacy, id, live_numbers(&sql)).unwrap();
@@ -1196,46 +1219,84 @@ fn legacy_import() {
             .find(|r| r["id"] == "b_7")
             .unwrap();
         let sale = map_corrected("sale", b_7).unwrap();
-        p.owner(
-            "resolve no reason",
-            &decide("pay_9", Decision::KeepExcluded, None, " "),
+        assert!(
+            p.owner(
+                "resolve no reason",
+                &decide("pay_9", Decision::KeepExcluded, None, " "),
+            )
+            .is_none()
         );
-        p.owner(
-            "resolve not quarantined",
-            &decide("pay_1", Decision::KeepExcluded, None, "x"),
+        assert!(
+            p.owner(
+                "resolve not quarantined",
+                &decide("pay_1", Decision::KeepExcluded, None, "x"),
+            )
+            .is_none()
         );
-        p.owner(
-            "resolve body with exclude",
-            &decide(
-                "pay_9",
-                Decision::KeepExcluded,
-                Some(corrected.clone()),
-                "x",
-            ),
+        assert!(
+            p.owner(
+                "resolve body with exclude",
+                &decide(
+                    "pay_9",
+                    Decision::KeepExcluded,
+                    Some(corrected.clone()),
+                    "x",
+                ),
+            )
+            .is_none()
         );
-        p.owner(
-            "resolve unresolved reference",
-            &decide("b_7", Decision::ImportCorrected, Some(sale), "x"),
+        assert!(
+            p.owner(
+                "resolve unresolved reference",
+                &decide("b_7", Decision::ImportCorrected, Some(sale), "x"),
+            )
+            .is_none()
         );
-        p.owner(
-            "resolve exclude",
-            &decide("pay_9", Decision::KeepExcluded, None, "deleted in the shop"),
+        assert!(
+            p.owner(
+                "resolve exclude",
+                &decide("pay_9", Decision::KeepExcluded, None, "deleted in the shop"),
+            )
+            .is_some()
         );
-        p.owner(
-            "resolve twice",
-            &decide("pay_9", Decision::KeepExcluded, None, "again"),
+        assert!(
+            p.owner(
+                "resolve twice",
+                &decide("pay_9", Decision::KeepExcluded, None, "again"),
+            )
+            .is_none()
         );
-        p.owner(
-            "resolve corrected",
-            &decide(
-                "pay_4",
-                Decision::ImportCorrected,
-                Some(corrected),
-                "rounded to paise",
-            ),
+        assert!(
+            p.owner(
+                "resolve corrected",
+                &decide(
+                    "pay_4",
+                    Decision::ImportCorrected,
+                    Some(corrected),
+                    "rounded to paise",
+                ),
+            )
+            .is_some()
         );
         assert_eq!(p.core().owner.unwrap().book.legacy.resolutions.len(), 2);
     }
+    p.finish();
+}
+
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn legacy_schema3_import() {
+    let Some(mut p) = Pair::new("legacy_schema3") else {
+        return;
+    };
+    let intent = conformance::legacy_plan(conformance::LEGACY_SCHEMA3);
+    assert_eq!(created(p.owner("import", &intent)), 1);
+    assert_eq!(created(p.owner("import again", &intent)), 1);
+    let core = p.core().owner.unwrap().book.legacy;
+    assert_eq!(
+        core.manifests[0].count(alm_core::legacy::import::EntryStatus::Quarantined),
+        4
+    );
     p.finish();
 }
 
@@ -1243,6 +1304,7 @@ fn legacy_import() {
 /// bills with three invoices; cancelling, editing and restoring one device's bill touches only
 /// that bill; a second post of a device's draft 1 is refused as already posted.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn two_devices_first_drafts() {
     let Some(mut p) = Pair::new("two_devices_first_drafts") else {
         return;
@@ -1307,6 +1369,7 @@ fn two_devices_first_drafts() {
 /// a bill and saves a crate template, godown row and stock count; restoring a bill and stale or
 /// Owner-only commands are refused alike. Both authorities log the Manager's account.
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn manager_posts_edits_and_cancels() {
     let Some(mut p) = Pair::new("manager") else {
         return;

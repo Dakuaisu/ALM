@@ -18,4 +18,5 @@ fn postgres() -> Option<PgAuthority> {
     PgAuthority::connect(&LocalAuthority::new(shop, directory()))
 }
 
-conformance_tests!(postgres());
+conformance_tests!(postgres(), ignore = "requires local ALM_PG_URL");
+legacy_conformance_tests!(postgres(), ignore = "requires local ALM_PG_URL");

@@ -26,6 +26,9 @@ fn input<'a>(counted: &'a str, fridge: Option<&'a str>) -> PhysicalCountInput<'a
     PhysicalCountInput {
         product: PRODUCT,
         counted,
+        loose: None,
+        on_hand_pieces: None,
+        pack: None,
         fridge,
         date: date(12),
         reason: None,
@@ -277,7 +280,7 @@ fn l11_02_only_real_correction_invalidates_cancel_undo() {
 }
 
 #[test]
-fn l11_02_deltas_use_submission_time_on_hand() {
+fn l11_02_stale_snapshot_rejects_a_changed_on_hand_count() {
     // Given a view at seven, followed by a sale reducing stock to six.
     let mut fixture = fixture();
     let shown = count(&fixture).on_hand.to_string();
@@ -285,13 +288,17 @@ fn l11_02_deltas_use_submission_time_on_hand() {
     fixture.confirm(OWNER, REQUEST, &sale).unwrap();
 
     // When the Owner submits the originally displayed count.
-    let request = input(&shown, None);
-    fixture.submit_physical_count(OWNER, request).unwrap();
+    let request = PhysicalCountInput {
+        on_hand_pieces: Some(7),
+        pack: Some(1),
+        ..input(&shown, None)
+    };
+    assert_eq!(
+        fixture.submit_physical_count(OWNER, request),
+        Err(PhysicalCountError::StaleReview)
+    );
 
-    // Then it is a correction from six, not a no-op from the earlier value of seven.
+    // Then the stale count creates no correction.
     let actual = count(&fixture);
-    assert_eq!((actual.on_hand, actual.movements.len()), (7, 1));
-    let movement = &actual.movements[0];
-    assert_eq!((movement.from, movement.to, movement.delta), (6, 7, 1));
-    println!("l11_02 submission stock: displayed={shown} movement=6->7 delta=+1");
+    assert_eq!((actual.on_hand, actual.movements.len()), (6, 0));
 }

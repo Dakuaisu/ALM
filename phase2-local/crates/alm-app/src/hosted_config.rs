@@ -5,7 +5,7 @@ use super::RestConfig;
 /// An explicit process-only switch; never persist a hosted key in device settings.
 pub(crate) fn startup_config(device_root: &Path) -> Result<Option<RestConfig>, String> {
     match std::env::var("ALM_HOSTED_REST") {
-        Err(std::env::VarError::NotPresent) => Ok(super::read(device_root)),
+        Err(std::env::VarError::NotPresent) => super::read(device_root),
         Ok(value) if value == "1" => {
             let url = std::env::var("SUPABASE_URL").map_err(|_| "Invalid hosted configuration")?;
             let key = std::env::var("SUPABASE_PUBLISHABLE_KEY")

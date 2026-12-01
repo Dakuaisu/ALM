@@ -86,6 +86,15 @@ impl SalesAuthority for LocalAuthority {
             self.gate(role, intent.capability())?;
         }
         let known = self.requests.contains_key(request.as_str());
+        if !known
+            && let Intent::ImportLegacy(plan) = intent
+            && (plan.version != alm_core::legacy::import::MAPPING_VERSION
+                || !alm_core::legacy::import::is_canonical(plan))
+        {
+            return Err(AuthorityError::Rejected(
+                "invalid_terms: legacy mapping".into(),
+            ));
+        }
         let stamp = (self.clock)();
         let outcome = self.commit(request, intent, stamp)?;
         if !known {
@@ -163,11 +172,12 @@ impl SalesAuthority for LocalAuthority {
         // The authority answers with the role it grants now, never more than asked for.
         let role = self.gate(role, Capability::Pull)?;
         let requested = role;
-        let snapshot = if checkpoint == Some(self.checkpoint) {
+        let as_of_ms = (self.clock)();
+        let today =
+            alm_core::projection::shop_today(as_of_ms).ok_or(AuthorityError::Unavailable)?;
+        let snapshot = if role == Role::Owner && checkpoint == Some(self.checkpoint) {
             None
         } else {
-            let today = alm_core::projection::shop_today((self.clock)())
-                .ok_or(AuthorityError::Unavailable)?;
             let mut snapshot = self
                 .state
                 .fixture
@@ -184,7 +194,7 @@ impl SalesAuthority for LocalAuthority {
         let batch = ProjectionBatch {
             role,
             checkpoint: self.checkpoint,
-            as_of_ms: (self.clock)(),
+            as_of_ms,
             snapshot,
             rows: None,
         };
@@ -195,9 +205,13 @@ impl SalesAuthority for LocalAuthority {
                 .changes
                 .lock()
                 .map_err(|_| AuthorityError::Unavailable)?;
+            if role == Role::Manager {
+                changes.manager_day(today);
+            }
             changes.sync(claim, self.checkpoint, &value["rows"]);
             // Changes only for a device holding this role's rows at a retained checkpoint.
-            if let Some(base) = checkpoint.filter(|_| role == requested)
+            if let Some(base) =
+                checkpoint.filter(|base| role == requested && *base != self.checkpoint)
                 && let Some(delta) = changes.delta(claim, base, &value["rows"])
             {
                 value["full"] = false.into();

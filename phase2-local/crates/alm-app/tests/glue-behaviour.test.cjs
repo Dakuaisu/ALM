@@ -105,6 +105,20 @@ test("a rendered screen-modal template opens the overlay and a plain screen clos
   assert.equal(h.ids.overlay.classList.contains("show"), false);
 });
 
+test("screen privacy turns amount masking on and back off", async () => {
+  const h = harness({ screen: "<p>screen</p>" });
+  let privacy = "on";
+  h.view.querySelector = (selector) => selector === "#screen-theme"
+    ? { dataset: { theme: "light", privacy } }
+    : selector === "#screen-session" ? null : { content: {}, dataset: {} };
+  await tick(5);
+  assert.equal(h.document.body.classList.contains("privon"), true);
+  privacy = "off";
+  const button = { tagName: "BUTTON", dataset: { action: "screen", tab: "sales" } };
+  await h.ids.app.listeners.click({ target: { closest: (s) => (s.includes("data-fill") ? null : button) } });
+  assert.equal(h.document.body.classList.contains("privon"), false);
+});
+
 test("data-live forms send their fields and the changed box, then replace only the target", async () => {
   const target = { outerHTML: "old" };
   const h = harness({ cash_live: '<div id="cash-system">new</div>' });

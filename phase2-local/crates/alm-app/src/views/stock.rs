@@ -3,7 +3,6 @@
 //! Status, counts and FIFO value come from the account's projection (`stock_view`); lots are
 //! read from the authority on demand (`open_stock_lots`).
 use std::fmt::Write as _;
-#[cfg(test)]
 use std::num::NonZeroU64;
 
 use alm_core::confirmation::{ConfirmationFixture, StockLotsError, StockStatus};
@@ -162,6 +161,7 @@ fn adjust(
     let count = fixture
         .open_physical_count(role, id)
         .map_err(|_| StockLotsError::ProductNotFound)?;
+    let pack = NonZeroU64::new(u64::from(count.pack)).ok_or(StockLotsError::ProductNotFound)?;
     let name = rows
         .iter()
         .find(|(row, _)| row.product == id.value())
@@ -177,15 +177,27 @@ fn adjust(
     ] {
         let _ = write!(reasons, r#"<option value="{code}">{label}</option>"#);
     }
+    let quantities = if count.pack > 1 {
+        format!(
+            r#"<div class="f2"><div><label>Full packets <input class="inp num" name="counted" inputmode="numeric" value="{on_hand}"></label></div><div><label>Loose pieces <input class="inp num" name="loose" inputmode="numeric" value=""></label></div></div><div class="help">Leave Loose pieces blank to keep the current loose count. If you change Full packets, enter Loose pieces (0 if none).</div><div><label>In Fridge (display) <input class="inp num" name="fridge" inputmode="numeric" value="{fridge}"></label></div>"#,
+            on_hand = count.on_hand,
+            fridge = count.fridge,
+        )
+    } else {
+        format!(
+            r#"<div class="f2"><div><label>Set actual on-hand (physical count) <input class="inp num" name="counted" inputmode="numeric" value="{on_hand}"></label></div><div><label>In Fridge (display) <input class="inp num" name="fridge" inputmode="numeric" value="{fridge}"></label></div></div>"#,
+            on_hand = count.on_hand,
+            fridge = count.fridge,
+        )
+    };
     let body = format!(
-        r#"<form data-action="stock_count" data-payload="terms"><p class="help" style="margin-bottom:12px">Current on-hand: <b>{shown}</b> packets. Set the counted quantity — the difference is saved to the permanent adjustment log with a reason.</p><input type="hidden" name="product" value="{id}"><input type="hidden" name="on_hand" value="{on_hand}"><div class="f2"><div><label>Set actual on-hand (physical count) <input class="inp num" name="counted" inputmode="numeric" value="{on_hand}"></label></div><div><label>In Fridge (display) <input class="inp num" name="fridge" inputmode="numeric" value="{fridge}"></label></div></div><div class="f2"><div><label>Reason <select class="inp" name="reason">{reasons}</select></label></div><div><label>Note <input class="inp" name="note" placeholder="optional note"></label></div></div><div class="row"><button class="btn" type="button" data-action="stock_adjust_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>"#,
-        shown = fixture.product_stock_quantity(role, id).map_or_else(
-            || "—".to_owned(),
-            |stock| stock_label(u64::from(stock.pieces), stock.pack.into()),
-        ),
+        r#"<form data-action="stock_count" data-payload="terms"><p class="help" style="margin-bottom:12px">Current on-hand: <b>{shown}</b>{suffix}. Set the counted quantity — the difference is saved to the permanent adjustment log with a reason.</p><input type="hidden" name="product" value="{id}"><input type="hidden" name="on_hand" value="{on_hand}"><input type="hidden" name="on_hand_pieces" value="{on_hand_pieces}"><input type="hidden" name="pack" value="{pack}">{quantities}<div class="f2"><div><label>Reason <select class="inp" name="reason">{reasons}</select></label></div><div><label>Note <input class="inp" name="note" placeholder="optional note"></label></div></div><div class="row"><button class="btn" type="button" data-action="stock_adjust_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>"#,
+        shown = stock_label(u64::from(count.on_hand_pieces), pack),
+        suffix = if count.pack > 1 { "" } else { " packets" },
         id = id.value(),
         on_hand = count.on_hand,
-        fridge = count.fridge,
+        on_hand_pieces = count.on_hand_pieces,
+        pack = count.pack,
     );
     Ok(super::modal(
         "🔧",

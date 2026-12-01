@@ -192,6 +192,16 @@ impl Catalog {
                         ))
                     })
                     .collect::<Result<_, ConfirmationError>>()?;
+            } else {
+                for (from, to, old_pack) in &mut product.physical_count.piece_movements {
+                    *from = from
+                        .checked_mul(pack.get())
+                        .ok_or(ConfirmationError::Overflow)?;
+                    *to = to
+                        .checked_mul(pack.get())
+                        .ok_or(ConfirmationError::Overflow)?;
+                    *old_pack = pack.get();
+                }
             }
             for (&(_, _, product_id, _), allocation) in &mut staged.allocations.records {
                 if product_id == id.value() {
@@ -201,9 +211,20 @@ impl Catalog {
                         .ok_or(ConfirmationError::Overflow)?;
                 }
             }
-            for &(sale, line, product_id, _) in staged.allocations.records.keys() {
-                if product_id == id.value() {
-                    staged.allocations.packs.insert((sale, line), pack);
+            let affected: std::collections::BTreeSet<_> = staged
+                .allocations
+                .records
+                .keys()
+                .filter_map(|&(sale, line, product, _)| {
+                    (product == id.value()).then_some((sale, line))
+                })
+                .collect();
+            for line in affected {
+                staged.allocations.packs.insert(line, pack);
+                if let Some((_, _, pieces)) = staged.allocations.line_bases.get_mut(&line) {
+                    *pieces = pieces
+                        .checked_mul(pack.get())
+                        .ok_or(ConfirmationError::Overflow)?;
                 }
             }
         }

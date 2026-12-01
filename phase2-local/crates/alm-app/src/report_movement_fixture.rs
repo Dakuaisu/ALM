@@ -134,6 +134,9 @@ pub(super) fn movement_fixture() -> ConfirmationFixture {
             PhysicalCountInput {
                 product: ProductId::new(1),
                 counted: "24",
+                loose: Some("0"),
+                on_hand_pieces: None,
+                pack: None,
                 fridge: None,
                 date: date(5, 1),
                 reason: None,

@@ -271,5 +271,16 @@ pub fn count(
         reason: Some("count".into()),
         note: None,
         on_hand: on_hand(core, product),
+        loose: (counted != on_hand(core, product)).then_some(0),
+        on_hand_pieces: core
+            .owner
+            .as_ref()
+            .and_then(|o| o.book.products.iter().find(|p| p.id == product))
+            .map(|p| p.piece_qty),
+        pack: core
+            .owner
+            .as_ref()
+            .and_then(|o| o.book.products.iter().find(|p| p.id == product))
+            .map(|p| p.pack_size),
     }
 }

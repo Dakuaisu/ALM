@@ -13,6 +13,10 @@ use alm_store::synthetic_read_model::Store;
 
 use crate::{AppState, Trial, refusal, with};
 
+mod share;
+#[cfg(test)]
+mod tests;
+
 fn valid_name(name: &str) -> bool {
     name.ends_with(".json")
         && !name.starts_with('.')
@@ -37,17 +41,33 @@ fn fresh(dir: &Path, stem: &str) -> PathBuf {
 
 impl Trial {
     pub(crate) fn backup_dir(&self) -> PathBuf {
-        self.device_root.join("backups")
+        use std::fmt::Write as _;
+        let mut key = String::with_capacity(self.account.len() * 2);
+        for byte in self.account.bytes() {
+            let _ = write!(key, "{byte:02x}");
+        }
+        self.device_root
+            .join("backups")
+            .join(format!("account-{key}"))
     }
 
     /// Backup files, newest name first, with their sizes in bytes.
     pub(crate) fn backups(&self) -> Vec<(String, u64)> {
+        if self
+            .require(alm_core::permissions::Capability::Backup)
+            .is_err()
+        {
+            return Vec::new();
+        }
         let mut list: Vec<_> = fs::read_dir(self.backup_dir())
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
+                if !entry.file_type().ok()?.is_file() {
+                    return None;
+                }
                 let size = entry.metadata().ok()?.len();
                 valid_name(&name).then_some((name, size))
             })
@@ -56,9 +76,17 @@ impl Trial {
         list
     }
 
+    fn listed_backup(&self, name: &str) -> Result<PathBuf, String> {
+        self.require(alm_core::permissions::Capability::Backup)?;
+        if !valid_name(name) || !self.backups().iter().any(|(listed, _)| listed == name) {
+            return Err("Unknown backup.".into());
+        }
+        Ok(self.backup_dir().join(name))
+    }
+
     /// Writes a full backup of the live records, standalone GST bills and shared settings.
     pub(crate) fn backup_create(&mut self) -> Result<String, String> {
-        let role = self.require_owner()?;
+        let role = self.require(alm_core::permissions::Capability::Backup)?;
         let records = self
             .posted
             .archive_records(role, &self.directory)
@@ -83,24 +111,17 @@ impl Trial {
 
     /// Validates a backup and opens it at a fresh path; an invalid archive changes nothing.
     pub(crate) fn backup_restore(&mut self, name: &str) -> Result<(), String> {
-        let role = self.require_owner()?;
-        if !valid_name(name) {
-            return Err("Unknown backup.".into());
-        }
-        let bytes = fs::read(self.backup_dir().join(name)).map_err(|e| e.to_string())?;
+        let role = self.require(alm_core::permissions::Capability::Backup)?;
+        let bytes = fs::read(self.listed_backup(name)?).map_err(|e| e.to_string())?;
         let dir = self.device_root.join("restored");
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let stem = name.trim_end_matches(".json");
         let path = fresh(&dir, &format!("{stem}-restored"));
         let store = Store::restore(&path, role, &bytes)
             .map_err(|_| "Not a valid ALM backup — nothing was changed.".to_owned())?;
-        let live = self.device_root.join("shop.json");
-        let staged = self.device_root.join("shop.json.restoring");
-        fs::copy(&path, &staged)
-            .and_then(|_| OpenOptions::new().write(true).open(&staged)?.sync_all())
-            .map_err(|e| e.to_string())?;
-        fs::rename(&staged, &live).map_err(|e| e.to_string())?;
-        self.shop = Store::open(&live, role).map_err(refusal)?;
+        self.shop
+            .apply_restored_settings(role, &store)
+            .map_err(refusal)?;
         self.projection.clear().map_err(|e| e.to_string())?;
         self.refresh()?;
         let level = self.shop.records(role).map_err(refusal)?.reorder_default;
@@ -124,6 +145,41 @@ pub fn backup_create(state: State<'_, AppState>) -> Result<String, String> {
 #[tauri::command(async)]
 pub fn backup_restore(state: State<'_, AppState>, q: String) -> Result<String, String> {
     with(&state, "settings", |trial| trial.backup_restore(&q))
+}
+
+/// Shares a listed backup as JSON, or asks where to save it on desktop.
+#[tauri::command(async)]
+pub fn backup_share(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    q: String,
+    web_share: Option<bool>,
+) -> Result<Option<crate::outputs::platform::ShareOutput>, String> {
+    if web_share.unwrap_or(false) {
+        let trial = state.lock()?;
+        return Ok(Some(crate::outputs::platform::ShareOutput::File(
+            share::file(&trial, &q)?,
+        )));
+    }
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_dialog::DialogExt as _;
+        share::save_with(&state, &q, |name| {
+            app.dialog()
+                .file()
+                .add_filter("ALM backup (.json)", &["json"])
+                .set_file_name(name)
+                .blocking_save_file()
+        })
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        let trial = state.lock()?;
+        trial.require_owner()?;
+        trial.listed_backup(&q)?;
+        Err("Saving a backup is unavailable on this device; use Share.".into())
+    }
 }
 
 pub(crate) fn summary(store: &Store) -> Result<crate::views::RestoredSummary, String> {

@@ -119,14 +119,14 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
     assert!(rate.contains("font-weight:700\">₹120.5</td>") && rate.contains("(30-Apr-2025)"));
 
     let backup = trial.backup_create().unwrap();
-    let bytes = std::fs::read(device_a.0.join("backups").join(&backup)).unwrap();
+    let bytes = std::fs::read(trial.backup_dir().join(&backup)).unwrap();
     drop(trial);
 
     // Device B: a fresh path, restore, regenerate from the reopened archive only.
     let device_b = Root::new("batch3-b");
-    std::fs::create_dir_all(device_b.0.join("backups")).unwrap();
-    std::fs::write(device_b.0.join("backups").join(&backup), &bytes).unwrap();
     let mut other = Trial::open(&device_b.0, Some(day())).unwrap();
+    std::fs::create_dir_all(other.backup_dir()).unwrap();
+    std::fs::write(other.backup_dir().join(&backup), &bytes).unwrap();
     other.backup_restore(&backup).unwrap();
     assert_eq!(
         other.prefs.balance_mode(),
@@ -192,7 +192,7 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
     let restored_before = std::fs::read(&restored_path).unwrap();
     let mut broken = bytes.clone();
     broken.truncate(bytes.len() / 2);
-    std::fs::write(device_b.0.join("backups/ALM-backup-broken.json"), &broken).unwrap();
+    std::fs::write(other.backup_dir().join("ALM-backup-broken.json"), &broken).unwrap();
     assert!(other.backup_restore("ALM-backup-broken.json").is_err());
     assert!(
         !device_b

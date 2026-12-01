@@ -267,6 +267,20 @@ fn standalone_gst_save_stores_every_html_field_with_its_default() {
     );
     // An edit keeps the first save's timestamp.
     assert_eq!(edited.created, 1_600_000_000_000);
+    let mut expected = edited.clone();
+    expected.vehicle_no = "UP32AB4567".into();
+    let mut fields = fixture.edit_gst_bill_fields(OWNER, ID).unwrap();
+    fields.vehicle_no.clone_from(&expected.vehicle_no);
+    let lines = fields
+        .lines
+        .iter()
+        .map(|line| fixture.gst_line_input(OWNER, line).unwrap())
+        .collect::<Vec<_>>();
+    let submitted = fixture
+        .gst_bill_draft(OWNER, &fields, &lines, 1_800_000_000_000)
+        .unwrap();
+    save(&mut fixture, &submitted);
+    assert_eq!(fixture.gst_bills[&ID], expected);
     assert_ordinary_unchanged(&fixture, &before);
 }
 

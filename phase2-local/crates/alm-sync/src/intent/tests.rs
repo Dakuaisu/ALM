@@ -128,6 +128,9 @@ fn canonical_text_round_trips_and_rejects_other_text() {
             reason: Some("damage".into()),
             note: None,
             on_hand: 40,
+            loose: None,
+            on_hand_pieces: None,
+            pack: None,
         },
         Intent::SaveGstBill {
             bill: r#"{"id":2}"#.into(),
@@ -183,4 +186,40 @@ fn canonical_text_round_trips_and_rejects_other_text() {
         total: Money::from_minor_units(24_100),
     });
     assert_eq!(Outcome::parse(&outcome.canonical()), Some(outcome));
+}
+
+#[test]
+fn count_codec_preserves_old_lines_and_round_trips_exact_reviews() {
+    let old = "count product=2 counted=37 fridge=~ date=2025-04-30 reason=damage note=~ onhand=40";
+    let mut intent = Intent::parse(old).unwrap();
+    assert_eq!(intent.canonical(), old);
+    let (_, old_terms) = crate::wire::command(&intent);
+    assert_eq!(
+        old_terms,
+        serde_json::json!({"product_id":2,"counted":37,"fridge":null,
+        "date":"2025-04-30","reason":"damage","note":null,"on_hand":40})
+    );
+    if let Intent::CountStock {
+        loose,
+        on_hand_pieces,
+        pack,
+        ..
+    } = &mut intent
+    {
+        *loose = Some(2);
+        *on_hand_pieces = Some(243);
+        *pack = Some(6);
+    } else {
+        panic!("count intent expected");
+    }
+    let (function, terms) = crate::wire::command(&intent);
+    assert_eq!(function, "count_stock");
+    assert_eq!(terms["loose_piece_qty"], 2);
+    assert_eq!(terms["on_hand_piece_qty"], 243);
+    assert_eq!(terms["pack_size"], 6);
+    assert_eq!(
+        intent.canonical(),
+        format!("{old} loose=2 pieces=243 pack=6")
+    );
+    assert_eq!(Intent::parse(&intent.canonical()), Some(intent));
 }

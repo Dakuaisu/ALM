@@ -61,14 +61,7 @@ impl GstBillInvoice {
 
     /// `"ALM/" + fyStr(date) + "/" + no`; the financial year starts in April.
     pub fn invoice_number(&self) -> String {
-        let (year, month, _) = self.record.date.parts();
-        let start = if month >= 4 { year } else { year - 1 };
-        format!(
-            "ALM/{:02}-{:02}/{}",
-            start % 100,
-            (start + 1) % 100,
-            self.record.number.0
-        )
+        invoice_number(&self.record)
     }
 
     /// `dDisp(date)`.
@@ -193,4 +186,15 @@ impl GstBillInvoice {
             state_code: bill.cust_state_code.clone(),
         }
     }
+}
+
+pub(super) fn invoice_number(bill: &super::GstBill) -> String {
+    let (year, month, _) = bill.date.parts();
+    let start = if month >= 4 { year } else { year - 1 };
+    format!(
+        "ALM/{:02}-{:02}/{}",
+        start % 100,
+        (start + 1) % 100,
+        bill.number.0
+    )
 }

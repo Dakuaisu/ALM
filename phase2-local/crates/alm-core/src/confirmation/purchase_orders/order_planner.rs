@@ -17,6 +17,7 @@ pub enum OrderPlannerError {
     EmptyCart,
     QuantityOutOfRange,
     AmountOverflow,
+    ProductNotFound,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -47,6 +48,19 @@ pub struct OrderPlanner {
 }
 
 impl OrderPlanner {
+    /// Updates stock, quotes and cart pricing from the latest book. Cart membership, quantities
+    /// and a detached, already-open PO draft are independent of the projection.
+    pub fn refresh_rows(&mut self, fresh: Self) {
+        self.rows = fresh.rows;
+        for line in &mut self.cart {
+            if let Some(row) = self.rows.iter().find(|row| row.product == line.product) {
+                line.item.clone_from(&row.item);
+                line.unit_rate = row.unit_rate;
+                line.best_supplier.clone_from(&row.best_supplier);
+            }
+        }
+    }
+
     pub fn rows(&self, low_only: bool) -> impl Iterator<Item = &OrderPlanRow> {
         self.rows
             .iter()
@@ -123,6 +137,9 @@ impl OrderPlanner {
             .iter()
             .filter(|line| line.quantity > 0)
             .map(|line| {
+                if !self.rows.iter().any(|row| row.product == line.product) {
+                    return Err(OrderPlannerError::ProductNotFound);
+                }
                 let ordered = u32::try_from(line.quantity)
                     .and_then(NonZeroU32::try_from)
                     .map_err(|_| OrderPlannerError::QuantityOutOfRange)?;

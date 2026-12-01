@@ -46,7 +46,10 @@ fn tokens() -> Option<(String, String)> {
 
 /// Resets the database to the seeded shop and connects as both roles.
 fn rest() -> Option<Rest> {
-    let (url, pg) = (env("ALM_REST_URL")?, env("ALM_PG_URL")?);
+    let (url, pg) = (
+        env("ALM_REST_URL").expect("ALM_REST_URL for the disposable REST suite"),
+        env("ALM_PG_URL").expect("ALM_PG_URL for the disposable REST suite"),
+    );
     let (owner, manager) = tokens()?;
     let guard = SHARED_DATABASE
         .lock()
@@ -107,12 +110,20 @@ impl SalesAuthority for Rest {
     }
 }
 
-conformance_tests!(rest());
+conformance_tests!(
+    rest(),
+    ignore = "requires disposable Postgres and PostgREST"
+);
+legacy_conformance_tests!(
+    rest(),
+    ignore = "requires disposable Postgres and PostgREST"
+);
 
 /// Through REST a Manager is denied every command, and its pull response (the raw body) holds
 /// only the catalog and customer names: no cost, buy-rate, FIFO, margin, profit, quote, stock,
 /// balance or contact field.
 #[test]
+#[ignore = "requires disposable Postgres and PostgREST"]
 fn manager_posts_and_receives_no_owner_fields() {
     let Some(mut a) = rest() else { return };
     let w = conformance::world(&a);
@@ -205,6 +216,7 @@ fn manager_posts_and_receives_no_owner_fields() {
 /// on each) at the same moment from two threads: both commit with distinct invoices, and each
 /// device's identical retry returns its own receipt.
 #[test]
+#[ignore = "requires disposable Postgres and PostgREST"]
 fn two_devices_of_one_account_post_at_the_same_time() {
     let Some(a) = rest() else { return };
     let w = conformance::world(&a);
@@ -268,11 +280,15 @@ fn two_devices_of_one_account_post_at_the_same_time() {
 /// Leaves the database reset and seeded with the app's shop, for the app's opt-in REST end to
 /// end test. Runs only with `ALM_RESET_ONLY` set.
 #[test]
+#[ignore = "requires disposable Postgres and PostgREST; run separately with ALM_RESET_ONLY"]
 fn reset_and_seed_for_the_app() {
-    if env("ALM_RESET_ONLY").is_some() {
-        assert!(
-            rest().is_some(),
-            "ALM_REST_URL, ALM_PG_URL and tokens are needed"
-        );
-    }
+    assert_eq!(
+        env("ALM_RESET_ONLY").as_deref(),
+        Some("1"),
+        "explicitly select fixture reset"
+    );
+    assert!(
+        rest().is_some(),
+        "ALM_REST_URL, ALM_PG_URL and tokens are needed"
+    );
 }

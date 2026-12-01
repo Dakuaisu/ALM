@@ -60,7 +60,7 @@ pub fn order_screen(
                 esc(&line.item),
                 line.quantity,
                 money_r(line.unit_rate),
-                line.best_supplier.as_ref().map_or("—", |s| s.name.as_str()),
+                esc(line.best_supplier.as_ref().map_or("—", |s| s.name.as_str())),
                 line.product,
                 esc(&line.item)
             );
@@ -97,7 +97,7 @@ pub fn order_screen(
             indian_digits(u64::from(row.reorder_level)),
             row.suggested_quantity,
             money_r(row.unit_rate),
-            row.best_supplier.as_ref().map_or("—", |s| s.name.as_str())
+            esc(row.best_supplier.as_ref().map_or("—", |s| s.name.as_str()))
         );
     }
     Ok(html + "</tbody></table></div>")

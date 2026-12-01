@@ -107,7 +107,10 @@ fn received_and_counted() -> ConfirmationFixture {
             Role::Owner,
             PhysicalCountInput {
                 product: PRODUCT,
-                counted: "6",
+                counted: "5", // actually changes the displayed count
+                loose: Some("0"),
+                on_hand_pieces: None,
+                pack: None,
                 fridge: None,
                 date: day(5, 2),
                 reason: None,
@@ -151,7 +154,7 @@ fn dated_piece_register_uses_frozen_events_without_changing_legacy_packets() {
             count[0].display_dispatched,
             count[0].closing
         ),
-        (41, -5, 5, 36)
+        (41, -11, 11, 30)
     );
     let legacy = fixture
         .open_daily_movement_register(Role::Owner, day(4, 30))
@@ -193,7 +196,7 @@ fn dated_snapshots_round_trip_and_manager_book_contains_no_costs() {
         .unwrap();
     assert_eq!(
         (count[0].opening, count[0].adjustment, count[0].closing),
-        (41, -5, 36)
+        (41, -11, 30)
     );
 }
 

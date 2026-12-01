@@ -1,5 +1,6 @@
-//! Set `ALM_PG_URL` to a disposable, migrated local database, then run:
-//! `cargo test --locked --offline -p alm-sync --test postgres_replay`
+//! Set `ALM_PG_URL` to a fresh disposable, migrated local database, then run:
+//! `cargo test --locked --offline -p alm-sync --test postgres_replay -- --ignored --test-threads=1`
+//! The overlap test commits synthetic fixture rows. Run it last or reset before other suites.
 #![forbid(unsafe_code)]
 
 use postgres::{Client, Error, NoTls};
@@ -8,7 +9,6 @@ use serde_json::{Value, json};
 fn client() -> Option<Client> {
     let url = match std::env::var("ALM_PG_URL") {
         Ok(url) => url,
-        Err(std::env::VarError::NotPresent) => return None,
         Err(error) => panic!("invalid ALM_PG_URL: {error}"),
     };
     let mut client = Client::connect(&url, NoTls).expect("connect to test database");
@@ -70,16 +70,17 @@ fn stock(client: &mut Client) -> i32 {
 }
 
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn successful_sale_and_lost_response_replay_have_one_effect() {
     let Some(mut client) = client() else { return };
     seed(&mut client);
     let first = post_sale(
         &mut client,
         "sync-replay-request",
-        &terms("sync-replay-draft", 2),
+        &terms("test:sync-replay-1", 2),
     )
     .expect("post sale");
-    assert_eq!(first["draft_id"], "sync-replay-draft");
+    assert_eq!(first["draft_id"], "test:sync-replay-1");
     assert_eq!(first["quantity"], 2);
     assert_eq!(first["total_minor"], 250);
     assert_eq!(stock(&mut client), 3);
@@ -92,23 +93,24 @@ fn successful_sale_and_lost_response_replay_have_one_effect() {
     let retry = post_sale(
         &mut client,
         "sync-replay-request",
-        &terms("sync-replay-draft", 2),
+        &terms("test:sync-replay-1", 2),
     )
     .expect("replay sale");
     assert_eq!(retry, first);
     assert_eq!(stock(&mut client), 3);
-    let row = client.query_one("SELECT (SELECT count(*) FROM public.sale_requests WHERE request_id = $1), (SELECT count(*) FROM public.sales WHERE draft_id = $2)", &[&"sync-replay-request", &"sync-replay-draft"]).expect("read effects");
+    let row = client.query_one("SELECT (SELECT count(*) FROM public.sale_requests WHERE request_id = $1), (SELECT count(*) FROM public.sales WHERE draft_id = $2)", &[&"sync-replay-request", &"test:sync-replay-1"]).expect("read effects");
     assert_eq!((row.get::<_, i64>(0), row.get::<_, i64>(1)), (1, 1));
 }
 
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn reused_request_with_different_review_conflicts() {
     let Some(mut client) = client() else { return };
     seed(&mut client);
     post_sale(
         &mut client,
         "sync-conflict-request",
-        &terms("sync-conflict-draft", 2),
+        &terms("test:sync-conflict-1", 2),
     )
     .expect("post sale");
     client
@@ -117,7 +119,7 @@ fn reused_request_with_different_review_conflicts() {
     let error = post_sale(
         &mut client,
         "sync-conflict-request",
-        &terms("sync-conflict-draft", 3),
+        &terms("test:sync-conflict-1", 3),
     )
     .expect_err("conflict");
     assert_eq!(error.code().map(|code| code.code()), Some("ALM01"));
@@ -128,13 +130,14 @@ fn reused_request_with_different_review_conflicts() {
 }
 
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn changed_draft_or_terms_rejects_stale_review() {
     let Some(mut client) = client() else { return };
     seed(&mut client);
     post_sale(
         &mut client,
         "sync-draft-request",
-        &terms("sync-draft-one", 2),
+        &terms("test:sync-draft-1", 2),
     )
     .expect("post sale");
     client
@@ -143,7 +146,7 @@ fn changed_draft_or_terms_rejects_stale_review() {
     let error = post_sale(
         &mut client,
         "sync-draft-request",
-        &terms("sync-draft-two", 1),
+        &terms("test:sync-draft-2", 1),
     )
     .expect_err("conflict");
     assert_eq!(error.code().map(|code| code.code()), Some("ALM01"));
@@ -154,6 +157,7 @@ fn changed_draft_or_terms_rejects_stale_review() {
 }
 
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn gst_allocation_replays_the_same_number() {
     let Some(mut client) = client() else { return };
     let first = allocate_gst_bill_number(&mut client, "sync-gst-a").expect("allocate");
@@ -163,4 +167,153 @@ fn gst_allocation_replays_the_same_number() {
         allocate_gst_bill_number(&mut client, "sync-gst-a").expect("replay"),
         first
     );
+}
+
+fn call(client: &mut Client, command: &str, request: &str, terms: &Value) -> Value {
+    client
+        .query_one(
+            &format!("select public.{command}($1, $2)"),
+            &[&request, terms],
+        )
+        .unwrap()
+        .get(0)
+}
+
+fn replay_effects(client: &mut Client) -> Value {
+    client.query_one("select jsonb_build_array(
+        (select jsonb_agg(to_jsonb(s) order by id) from public.sales s),
+        (select jsonb_agg(to_jsonb(r) order by id) from public.receipts r),
+        (select jsonb_agg(to_jsonb(l) order by id) from public.product_lots l),
+        (select jsonb_agg(to_jsonb(p) order by id) from public.products p),
+        (select jsonb_agg(to_jsonb(r) order by po_id, position, seq) from public.purchase_receipts r))", &[]).unwrap().get(0)
+}
+
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn committed_retries_do_not_apply_follow_up_writes_during_another_commit() {
+    // Only the disposable local suite runs this fixture: it needs real commits on two connections.
+    let Some(mut writer) = client() else { return };
+    writer
+        .batch_execute(
+            "insert into public.products(id, item, sell_minor, stock)
+        values (912345600, 'Synthetic overlap product', 125, 5);
+        insert into public.product_lots(product_id, remaining) values (912345600, 5);
+        insert into public.customers(id, name) values ('overlap-buyer', 'Synthetic Overlap Buyer')",
+        )
+        .unwrap();
+    let product = json!({"id":912345601, "new":true,"item":"Synthetic replay order item",
+        "brand":"Test","buy_minor":60,"sell_minor":125,"reorder":null,"reviewed":null});
+    let created_product = call(
+        &mut writer,
+        "save_product",
+        "replay-initial-save_product",
+        &product,
+    );
+    let receipt =
+        json!({"customer_id":"overlap-buyer","date":"2025-04-30","amount_minor":30,"online":false});
+    let sale = json!({"draft_id":"test:overlap-1","lines":[{"product_id":912345600,"quantity":1,"unit_price_minor":125}],
+        "customer_id":"overlap-buyer","customer":"Synthetic Overlap Buyer","date":"2025-04-30"});
+    let po = call(
+        &mut writer,
+        "save_purchase_order",
+        "replay-po",
+        &json!({
+        "supplier":{"id":null,"name":"Synthetic replay supplier"}, "date":"2025-04-30",
+        "note":"", "lines":[{"item":"Synthetic replay order item","product_id":912345601,"ordered":4,"rate_minor":60}]}),
+    );
+    let receive = json!({"po":po["created"],"date":"2025-05-01","lines":[{"quantity":2,"rate_minor":65}],"remaining":[4]});
+    let cases = [
+        (
+            "save_product",
+            product,
+            "set_reorder_default",
+            json!({"level":8}),
+        ),
+        ("post_sale", sale, "record_receipt", receipt.clone()),
+        (
+            "record_receipt",
+            receipt,
+            "record_receipt",
+            json!({"customer_id":"overlap-buyer",
+            "date":"2025-05-02","amount_minor":10,"online":true}),
+        ),
+        (
+            "receive_purchase_order",
+            receive,
+            "receive_purchase_order",
+            json!({"po":po["created"],
+            "date":"2025-05-03","lines":[{"quantity":1,"rate_minor":90}],"remaining":[2]}),
+        ),
+    ];
+    let mut original = vec![created_product];
+    original.extend(cases.iter().skip(1).map(|(command, terms, _, _)| {
+        call(
+            &mut writer,
+            command,
+            &format!("replay-initial-{command}"),
+            terms,
+        )
+    }));
+    writer.batch_execute("COMMIT").unwrap();
+    for ((command, terms, other, other_terms), outcome) in cases.iter().zip(original) {
+        let request = format!("replay-initial-{command}");
+        let mut writer = client().unwrap();
+        let concurrent_id = (0..1024)
+            .map(|n| format!("replay-other-{command}-{n}"))
+            .find(|id| {
+                writer
+                    .query_one(
+                        "select (hashtext('sale_request:' || $1) & 1023)
+                <> (hashtext('sale_request:' || $2) & 1023)",
+                        &[&id, &request],
+                    )
+                    .unwrap()
+                    .get::<_, bool>(0)
+            })
+            .unwrap();
+        writer
+            .query_one(
+                "select alm_private.xact_lock(1, 'sale_request:' || $1)",
+                &[&request],
+            )
+            .unwrap();
+        let mut reader = client().unwrap();
+        let pid: i32 = reader
+            .query_one("select pg_backend_pid()", &[])
+            .unwrap()
+            .get(0);
+        reader
+            .batch_execute("SET LOCAL statement_timeout = '10s'")
+            .unwrap();
+        let retry = std::thread::spawn({
+            let (command, request, terms) = ((*command).to_owned(), request, terms.clone());
+            move || {
+                let returned = call(&mut reader, &command, &request, &terms);
+                (returned, replay_effects(&mut reader))
+            }
+        });
+        let waiting = (0..200).any(|_| {
+            let waiting: bool = writer
+                .query_one(
+                    "select exists (select from pg_locks
+                where pid = $1 and locktype = 'advisory' and not granted)",
+                    &[&pid],
+                )
+                .unwrap()
+                .get(0);
+            if !waiting {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            waiting
+        });
+        assert!(waiting, "retry must already be running: {command}");
+        call(&mut writer, other, &concurrent_id, other_terms);
+        let expected = replay_effects(&mut writer);
+        writer.batch_execute("COMMIT").unwrap();
+        assert_eq!(
+            retry.join().unwrap(),
+            (outcome, expected),
+            "{command} replay changed rows"
+        );
+    }
 }

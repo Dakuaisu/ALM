@@ -119,7 +119,10 @@ impl ConfirmationFixture {
             low_stock: self
                 .catalog
                 .order_planner_stock(self.product_reorder_default)
-                .filter(|(_, stock, reorder)| stock <= reorder)
+                .filter(|(product, _, reorder)| {
+                    self.product_stock_quantity(role, *product)
+                        .is_some_and(|stock| stock.is_low(*reorder))
+                })
                 .count(),
             open_purchase_orders: self.purchases.receivable_count(),
             debtors: debtor_ids.len(),

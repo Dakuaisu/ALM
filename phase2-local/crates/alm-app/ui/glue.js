@@ -48,6 +48,7 @@ async function show(pending) {
     if (theme && document.documentElement) {
       document.documentElement.setAttribute("data-theme", theme.dataset.theme);
     }
+    if (theme) document.body?.classList?.toggle("privon", theme.dataset.privacy === "on");
   } catch (error) {
     note(String(error), true);
   }
@@ -120,6 +121,7 @@ async function act(element, submitter) {
         typeof navigator.share === "function" && typeof navigator.canShare === "function";
       const args = { id: data.id || "0", q: data.q || "" };
       const output = await invoke(data.command, { ...args, webShare: android || webShare });
+      if (output == null) return;
       if (android) {
         let binary = "";
         for (let i = 0; i < output.bytes.length; i += 8192) {
@@ -142,6 +144,7 @@ async function act(element, submitter) {
         }
       }
       const path = webShare ? await invoke(data.command, { ...args, webShare: false }) : output;
+      if (path == null) return;
       return note("Saved " + path);
     } catch (error) {
       return note(String(error), true);

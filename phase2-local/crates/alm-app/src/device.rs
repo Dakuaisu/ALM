@@ -23,8 +23,11 @@ pub(crate) fn refused(error: &AuthorityError) -> String {
         AuthorityError::Unavailable => {
             "No answer from the authority: the outcome is unknown. Check status, or retry with the same request.".into()
         }
+        AuthorityError::GatewayAuth => {
+            "The authority connection was refused by the gateway. Check the connection settings and try again.".into()
+        }
         AuthorityError::SignedOut => {
-            "Your session ended: sign in again. Nothing was sent.".into()
+            "The authority could not accept this session token. Try again.".into()
         }
     }
 }
@@ -39,7 +42,7 @@ pub(crate) struct Posted {
     /// lists come with the projection.
     pub(crate) lists: alm_core::projection::ProjectionSnapshot,
     /// The role and checkpoint this view was built for.
-    built: Option<(Role, u64)>,
+    built: Option<(Role, u64, Option<alm_core::BillDate>)>,
 }
 
 impl Posted {
@@ -146,7 +149,14 @@ impl Trial {
             }
             return Ok(());
         };
-        if self.posted.built == Some((role, stored.checkpoint)) {
+        let cash_day = stored
+            .snapshot
+            .manager
+            .as_ref()
+            .and_then(|m| m.book.cash_days.first())
+            .map(|day| day.date);
+        let built = (role, stored.checkpoint, cash_day);
+        if self.posted.built == Some(built) {
             return Ok(());
         }
         // The customers the authority holds (added ones too, with their contacts) are the ones
@@ -194,7 +204,12 @@ impl Trial {
             }
             _ => Posted::empty()?,
         };
-        self.posted.built = Some((role, stored.checkpoint));
+        self.posted.built = Some(built);
+        if role == Role::Owner
+            && let Some(planner) = self.order.planner.as_mut()
+        {
+            planner.refresh_rows(self.posted.open_order_planner(role).map_err(refusal)?);
+        }
         Ok(())
     }
 
@@ -238,7 +253,18 @@ impl Trial {
             .map_or_else(|| self.account.clone(), |s| s.email().to_owned());
         let device = self.device_id.clone();
         self.authority.set_caller(&device, &account);
-        match self.sales_authority().submit(role, &id, intent) {
+        let mut result = self.sales_authority().submit(role, &id, intent);
+        if result == Err(AuthorityError::SignedOut) {
+            // PostgREST rejected the token before executing the RPC; reuse the same request ID.
+            if let Err(error) = self.renew_session_token() {
+                self.outbox
+                    .mark(request, OutboxStatus::Unknown, None)
+                    .map_err(refusal)?;
+                return Err(error);
+            }
+            result = self.sales_authority().submit(role, &id, intent);
+        }
+        match result {
             Ok(outcome) => {
                 self.outbox
                     .mark(request, OutboxStatus::Confirmed, Some(&outcome.canonical()))
@@ -246,11 +272,15 @@ impl Trial {
                 self.refresh()?;
                 Ok(outcome)
             }
-            Err(AuthorityError::Unavailable) => {
+            Err(
+                error @ (AuthorityError::Unavailable
+                | AuthorityError::GatewayAuth
+                | AuthorityError::SignedOut),
+            ) => {
                 self.outbox
                     .mark(request, OutboxStatus::Unknown, None)
                     .map_err(refusal)?;
-                Err(refused(&AuthorityError::Unavailable))
+                Err(refused(&error))
             }
             Err(error) => {
                 self.outbox
@@ -321,7 +351,7 @@ impl Trial {
     /// role first if the role changed.
     pub(crate) fn refresh(&mut self) -> Result<(), String> {
         // Signed out of the REST authority: nothing to pull until someone signs in.
-        if self.signed_out() {
+        if self.signed_out() || self.revoked {
             return Ok(());
         }
         if let Err(error) = self.session_token() {
@@ -334,7 +364,15 @@ impl Trial {
                 .map_err(text)?;
         }
         let since = self.projection.checkpoint().map_err(text)?.map(|(c, _)| c);
-        match self.sales_authority().pull(role, since) {
+        let mut pull = self.sales_authority().pull(role, since);
+        if matches!(pull, Err(AuthorityError::SignedOut)) {
+            if let Err(error) = self.renew_session_token() {
+                self.message = error;
+                return Ok(());
+            }
+            pull = self.sales_authority().pull(role, since);
+        }
+        match pull {
             // The authority grants less than this device holds: drop it before anything else.
             Ok(batch) if batch.role != role => return self.downgrade(batch.role),
             Err(AuthorityError::Denied) => return self.revoke(),
@@ -367,9 +405,8 @@ impl Trial {
             },
             // Offline: keep showing the stored projection with its "as of" time.
             Err(AuthorityError::Unavailable) => {}
-            // The session expired at the authority: sign in again (not a revocation).
-            Err(AuthorityError::SignedOut) => {
-                return self.rest_logout();
+            Err(error @ (AuthorityError::SignedOut | AuthorityError::GatewayAuth)) => {
+                self.message = refused(&error);
             }
             Err(error) => return Err(refused(&error)),
         }
@@ -405,6 +442,12 @@ impl Trial {
     /// The stored projection for the current role (refreshed first).
     pub(crate) fn projected(&mut self) -> Result<StoredProjection, String> {
         self.refresh()?;
+        self.held_projection()
+    }
+
+    /// Rendering already refreshed before it checked the session and role. Do not pull again
+    /// after that check; the rows and access decision must describe the same session.
+    pub(crate) fn held_projection(&self) -> Result<StoredProjection, String> {
         Ok(self
             .projection
             .load()

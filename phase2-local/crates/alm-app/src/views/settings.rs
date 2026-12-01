@@ -7,7 +7,6 @@ use alm_core::confirmation::BalanceMode;
 use alm_core::preferences::Theme;
 use alm_core::synthetic_read_model::{BusinessProfile, SettingScope};
 
-use super::denied;
 use crate::gst_print::esc;
 
 mod hosted;
@@ -108,9 +107,6 @@ fn profile_card(view: &SettingsView<'_>) -> String {
 }
 
 pub fn settings_screen(view: &SettingsView<'_>) -> String {
-    if view.role != Role::Owner {
-        return denied("Settings");
-    }
     let local = scope_note(SettingScope::DeviceLocal);
     let system = if view.theme == Theme::System {
         " Following this device's light or dark setting."
@@ -152,6 +148,9 @@ pub fn settings_screen(view: &SettingsView<'_>) -> String {
             ]
         )
     );
+    if view.role != Role::Owner {
+        return html;
+    }
     html += &profile_card(view);
     html += &hosted::cloud_sync_card();
     html += &hosted::sheets_card();

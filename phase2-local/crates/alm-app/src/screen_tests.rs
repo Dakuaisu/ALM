@@ -7,6 +7,11 @@ use alm_core::{DraftCustomerId, Money, Role};
 use crate::billing_tests::{day, posted, projected};
 use crate::views::{self, CustomersState, money_r};
 
+#[path = "stock_count_tests.rs"]
+mod stock_count_tests;
+#[path = "stock_count_view_tests.rs"]
+mod stock_count_view_tests;
+
 /// The screens a Manager opens in this build (DEC-034), each without costs or profit.
 pub(crate) const MANAGER_SCREENS: &[&str] = &[
     "sales",
@@ -1103,6 +1108,9 @@ fn settings_split_device_local_preferences_from_the_shared_archive_profile() {
     trial
         .settings_preference(Preference::Balance(BalanceMode::Latest))
         .unwrap();
+    trial
+        .settings_preference(Preference::Privacy(true))
+        .unwrap();
     let rows = trial.authority.open_reorder_planner(Role::Owner).unwrap();
     assert!(rows.is_empty());
     let profile = trial.shop.business_profile(Role::Owner).unwrap().clone();
@@ -1122,7 +1130,7 @@ fn settings_split_device_local_preferences_from_the_shared_archive_profile() {
 
     let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
     let html = trial.render("settings").unwrap();
-    assert!(html.contains(r#"<template id="screen-theme" data-theme="dark">"#));
+    assert!(html.contains(r#"<template id="screen-theme" data-theme="dark" data-privacy="on">"#));
     assert!(html.contains(
         r#"<button class="on" type="button" data-action="settings_balance" data-q="latest""#
     ));
@@ -1130,9 +1138,312 @@ fn settings_split_device_local_preferences_from_the_shared_archive_profile() {
     assert_eq!(trial.prefs.balance_mode(), BalanceMode::Latest);
     trial.set_owner(false).unwrap();
     let html = trial.render("settings").unwrap();
-    assert!(html.contains("role=\"alert\""));
+    for control in ["settings_theme", "settings_balance", "settings_privacy"] {
+        assert!(html.contains(control));
+    }
+    for owner_control in [
+        "settings_profile",
+        "settings_rest",
+        "backup_create",
+        "Activity Log",
+    ] {
+        assert!(!html.contains(owner_control));
+    }
     assert!(!html.contains("09ABCDE1234F1Z5"));
     assert!(trial.settings_profile(&form("9"), 8).is_err());
+}
+
+#[test]
+fn a_role_switch_discards_the_open_owner_stock_dialog() {
+    let root = Root::new("close-stock-on-role-switch");
+    let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
+    trial.stock.lots = Some(alm_core::ProductId::new(1));
+    assert!(trial.render("stock").unwrap().contains("stock_lots_close"));
+    trial.order.low_only = true;
+    trial.godown_query = "previous account filter".into();
+    trial.set_owner(false).unwrap();
+    assert!(trial.stock.lots.is_none() && !trial.order.low_only && trial.godown_query.is_empty());
+    let html = trial.render("stock").unwrap();
+    assert!(html.contains("Synthetic Lime") && !html.contains("stock_lots_close"));
+}
+
+#[test]
+fn order_render_refreshes_rates_and_suggestions_and_keeps_cart_quantities() {
+    let root = Root::new("refresh-order-planner");
+    let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
+    let lime = alm_core::ProductId::new(1);
+    trial
+        .order_add(&crate::order::Line {
+            product: "1".into(),
+            qty: "3".into(),
+        })
+        .unwrap();
+    let before = trial
+        .order
+        .planner
+        .as_ref()
+        .unwrap()
+        .rows(false)
+        .find(|row| row.product == lime)
+        .unwrap()
+        .clone();
+    let alm_sync::Outcome::Created(supplier) = trial
+        .send(&alm_sync::Intent::AddSupplier {
+            name: "<b>x</b> & co".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected supplier")
+    };
+    trial
+        .send(&alm_sync::Intent::SetSupplierPrices {
+            product: 1,
+            rates: vec![(supplier, Some(alm_core::Money::from_minor_units(3456)))],
+        })
+        .unwrap();
+    let stock = trial.posted.open_physical_count(Role::Owner, lime).unwrap();
+    let (on_hand, on_hand_pieces, pack) = (stock.on_hand, stock.on_hand_pieces, stock.pack);
+    trial
+        .send(&alm_sync::Intent::CountStock {
+            product: 1,
+            counted: 2,
+            date: day(),
+            fridge: None,
+            reason: None,
+            note: None,
+            on_hand,
+            loose: Some(0),
+            on_hand_pieces: Some(on_hand_pieces),
+            pack: Some(pack),
+        })
+        .unwrap();
+    let html = trial.render("order").unwrap();
+    assert_eq!(html.matches("&lt;b&gt;x&lt;/b&gt; &amp; co").count(), 2);
+    let plan = trial.order.planner.as_ref().unwrap();
+    let row = plan.rows(false).find(|row| row.product == lime).unwrap();
+    let fresh = trial.posted.open_order_planner(Role::Owner).unwrap();
+    assert_eq!(
+        row,
+        fresh.rows(false).find(|row| row.product == lime).unwrap()
+    );
+    assert_ne!(row.suggested_quantity, before.suggested_quantity);
+    assert_ne!(row.unit_rate, before.unit_rate);
+    assert_eq!(plan.cart()[0].quantity, 3);
+    assert_eq!(plan.cart()[0].unit_rate, row.unit_rate);
+}
+
+#[test]
+fn backups_stay_with_the_account_that_created_them() {
+    let root = Root::new("scoped-backup-list");
+    let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
+    let name = trial.backup_create().unwrap();
+    let saved = trial.backup_dir().join(&name);
+    trial.switch_simulation_account("trial-b").unwrap();
+    assert!(trial.backups().is_empty());
+    assert!(trial.backup_restore(&name).is_err());
+    assert!(saved.is_file());
+    trial
+        .switch_simulation_account(crate::trial::ACCOUNT)
+        .unwrap();
+    assert_eq!(trial.backups()[0].0, name);
+}
+
+#[test]
+fn newly_received_products_are_billable_by_either_role() {
+    use alm_sync::{Intent, Outcome, ProductTerms, PurchaseLineTerms, PurchaseOrderTerms};
+    let root = Root::new("new-billable-sku");
+    let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
+    let sku = alm_core::ProductId::new(17);
+    let item = "Synthetic Sparkling Water";
+    let buy = alm_core::Money::from_minor_units(600);
+    // Synthetic water uses 5% GST; this rate makes both existing tax halves exact.
+    let sell = alm_core::Money::from_minor_units(10_500);
+    trial
+        .send(&Intent::SaveProduct(ProductTerms {
+            id: sku.value(),
+            new: true,
+            item: item.into(),
+            brand: String::new(),
+            buy,
+            sell,
+            reorder: None,
+            reviewed: None,
+        }))
+        .unwrap();
+    let Outcome::Created(po) = trial
+        .send(&Intent::SavePurchaseOrder(PurchaseOrderTerms {
+            supplier: Some((None, "Synthetic supplier".into())),
+            date: Some(day()),
+            note: String::new(),
+            lines: vec![PurchaseLineTerms {
+                product: Some(sku.value()),
+                item: item.into(),
+                ordered: 2,
+                rate: buy,
+            }],
+        }))
+        .unwrap()
+    else {
+        panic!("expected purchase order")
+    };
+    trial
+        .send(&Intent::ReceivePurchaseOrder {
+            po,
+            date: Some(day()),
+            today: day(),
+            lines: vec![(2, buy)],
+            remaining: vec![2],
+        })
+        .unwrap();
+    let state = std::sync::Mutex::new(trial);
+    for owner in [true, false] {
+        state.lock().unwrap().set_owner(owner).unwrap();
+        crate::bill_entry::commands::bill_fresh(
+            crate::ipc::State::for_test(&state, "bill_fresh").unwrap(),
+        )
+        .unwrap();
+        let mut trial = state.lock().unwrap();
+        assert!(trial.bill_item_search("sparkling").contains(item));
+        trial.bill_add(sku, std::num::NonZeroU32::MIN).unwrap();
+        let draft = &trial.current.as_ref().unwrap().0;
+        assert_eq!(draft.lines()[0].product_id(), sku);
+        assert!(trial.render("bill").unwrap().contains(item));
+        trial
+            .bill_header(crate::bill_entry::Header::new(
+                "batch1-customer",
+                "2025-04-30",
+                None,
+                crate::bill_entry::HeaderIntent::Save,
+            ))
+            .unwrap();
+        assert!(trial.current.as_ref().unwrap().1);
+    }
+}
+
+#[test]
+fn two_gst_forms_from_the_same_book_save_under_distinct_numbers() {
+    let root_a = Root::new("gst-independent-a");
+    let root_b = Root::new("gst-independent-b");
+    let mut a = crate::Trial::open(&root_a.0, Some(day())).unwrap();
+    let mut b = crate::Trial::open(&root_b.0, Some(day())).unwrap();
+    assert_eq!(
+        a.projection.checkpoint().unwrap().map(|c| c.0),
+        b.projection.checkpoint().unwrap().map(|c| c.0)
+    );
+    a.gst_new_form().unwrap();
+    b.gst_new_form().unwrap();
+    let submit = |customer: &str, rate: &str| {
+        [
+            ("customer", customer),
+            ("date", "2025-04-30"),
+            ("intent", "save"),
+            ("item_0", "Synthetic Water"),
+            ("qty_0", "1"),
+            ("rate_0", rate),
+            ("gst_0", "5"),
+            ("unit_0", "Piece"),
+            ("pack_0", "1"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
+    };
+    let first = a.gst_form.as_ref().unwrap().id;
+    let second = b.gst_form.as_ref().unwrap().id;
+    assert_ne!(first, second);
+    a.gst_submit(submit("Synthetic buyer A", "120"), 123_456)
+        .unwrap();
+    // Both detached forms now reach the same synthetic authority, in either order.
+    a.gst_form = b.gst_form.take();
+    a.gst_submit(submit("Synthetic buyer B", "140"), 123_457)
+        .unwrap();
+    let ledger = a.posted.gst_bill_ledger(Role::Owner).unwrap();
+    let first = ledger.bills.iter().find(|bill| bill.id == first).unwrap();
+    let second = ledger.bills.iter().find(|bill| bill.id == second).unwrap();
+    assert_ne!(first.number, second.number);
+    assert_eq!(
+        (&*first.customer, first.lines[0].amount.minor_units()),
+        ("Synthetic buyer A", 12000)
+    );
+    assert_eq!(
+        (&*second.customer, second.lines[0].amount.minor_units()),
+        ("Synthetic buyer B", 14000)
+    );
+}
+
+#[test]
+fn manager_cash_book_expires_in_memory_and_storage_at_the_shop_day_boundary() {
+    use alm_core::{Money, confirmation::manual_cashbook::CashBookAmounts, projection::shop_today};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let root = Root::new("cash-book-day-boundary");
+    let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
+    static CLOCK: AtomicU64 = AtomicU64::new(1_700_000_000_000);
+    trial.authority = alm_sync::LocalAuthority::new(
+        alm_core::confirmation::demo_fixture::fixture().unwrap(),
+        trial.directory.clone(),
+    )
+    .with_clock(|| CLOCK.load(Ordering::Relaxed));
+    trial.projection.clear().unwrap();
+    let days: Vec<_> = (0..3)
+        .map(|n| shop_today(1_700_000_000_000 + n * 86_400_000).unwrap())
+        .collect();
+    let zero = Money::from_minor_units(0);
+    for (date, cash) in days.iter().zip([100, 200]) {
+        trial
+            .send(&alm_sync::Intent::SaveCashDay {
+                id: None,
+                date: *date,
+                amounts: CashBookAmounts {
+                    cash: Money::from_minor_units(cash),
+                    paytm: zero,
+                    phonepe: zero,
+                    goods: zero,
+                    misc: zero,
+                    salary: zero,
+                    debt: zero,
+                },
+            })
+            .unwrap();
+    }
+    trial.set_owner(false).unwrap();
+    let checkpoint = trial.held_projection().unwrap().checkpoint;
+    for (index, expected) in [vec![days[0]], vec![days[1]], Vec::new()]
+        .into_iter()
+        .enumerate()
+    {
+        CLOCK.store(
+            1_700_000_000_000 + u64::try_from(index).unwrap() * 86_400_000,
+            Ordering::Relaxed,
+        );
+        trial.refresh().unwrap();
+        let stored = trial.held_projection().unwrap();
+        assert_eq!(stored.checkpoint, checkpoint);
+        let dates = |book: &alm_core::projection::book::OwnerBook| {
+            book.cash_days
+                .iter()
+                .map(|row| row.date)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(dates(&stored.snapshot.manager.unwrap().book), expected);
+        let rendered_book = trial
+            .posted
+            .owner_book(Role::Owner, trial.posted.cashbook())
+            .unwrap();
+        assert_eq!(dates(&rendered_book), expected);
+    }
+    trial.set_owner(true).unwrap();
+    assert_eq!(
+        trial
+            .held_projection()
+            .unwrap()
+            .snapshot
+            .owner
+            .unwrap()
+            .book
+            .cash_days
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -1178,7 +1489,7 @@ fn backup_lists_restores_to_a_fresh_path_and_rejects_an_invalid_archive() {
     );
 
     let shop_before = std::fs::read(root.0.join("shop.json")).unwrap();
-    std::fs::write(root.0.join("backups/broken.json"), b"{\"version\":2}").unwrap();
+    std::fs::write(trial.backup_dir().join("broken.json"), b"{\"version\":2}").unwrap();
     let err = trial.backup_restore("broken.json").unwrap_err();
     assert_eq!(err, "Not a valid ALM backup — nothing was changed.");
     assert!(!root.0.join("restored/broken-restored-1.json").exists());
@@ -1429,12 +1740,18 @@ fn stock_adjust_dialog_sets_the_counted_on_hand_and_fridge_as_the_html() {
         "{html}"
     );
     assert!(html.contains("Current on-hand: <b>40</b> packets."));
-    assert!(html.contains(r#"name="counted" inputmode="numeric" value="40""#));
+    assert!(html.contains(r#"Set actual on-hand (physical count) <input class="inp num" name="counted" inputmode="numeric" value="40""#));
+    assert!(!html.contains(r#"name="loose""#));
+    assert!(html.contains(r#"name="on_hand_pieces" value="40""#));
+    assert!(html.contains(r#"name="pack" value="1""#));
     assert!(html.contains(r#"name="fridge" inputmode="numeric" value="0""#));
     let count = |counted: &str| crate::stock::Count {
         product: "2".into(),
         on_hand: "40".into(),
+        on_hand_pieces: "40".into(),
+        pack: "1".into(),
         counted: counted.into(),
+        loose: String::new(),
         fridge: "3".into(),
         reason: "damage".into(),
         note: "dropped".into(),
@@ -1454,6 +1771,7 @@ fn stock_adjust_dialog_sets_the_counted_on_hand_and_fridge_as_the_html() {
         (soda.on_hand, soda.fridge, soda.movements.len()),
         (37, 3, 1)
     );
+    assert_eq!(soda.on_hand_pieces, 37);
 }
 
 #[test]
@@ -1704,7 +2022,7 @@ fn a_chosen_file_is_copied_into_the_app_folder_before_the_validated_paths_read_i
     // A backup: copied, listed, and restored only through the existing Restore.
     let backup = trial.backup_create().unwrap();
     let outside = elsewhere.0.join("from-another-phone.json");
-    std::fs::copy(root.0.join("backups").join(&backup), &outside).unwrap();
+    std::fs::copy(trial.backup_dir().join(&backup), &outside).unwrap();
     let copied = trial.file_copy_in("backup", &outside).unwrap();
     assert_eq!(copied, "from-another-phone.json");
     assert!(

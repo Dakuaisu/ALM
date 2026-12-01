@@ -210,14 +210,31 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             reason,
             note,
             on_hand,
-        } => (
-            "count_stock",
-            json!({"product_id": product, "counted": counted, "fridge": fridge,
-                "date": day(*date), "reason": reason, "note": note, "on_hand": on_hand}),
-        ),
+            loose,
+            on_hand_pieces,
+            pack,
+        } => {
+            let mut terms = json!({"product_id": product, "counted": counted, "fridge": fridge,
+                "date": day(*date), "reason": reason, "note": note, "on_hand": on_hand});
+            for (key, value) in [
+                ("loose_piece_qty", loose),
+                ("on_hand_piece_qty", on_hand_pieces),
+                ("pack_size", pack),
+            ] {
+                if let Some(value) = value {
+                    terms[key] = json!(value);
+                }
+            }
+            ("count_stock", terms)
+        }
         Intent::SaveGstBill { bill } => (
             "save_gst_bill",
             json!({"bill": serde_json::from_str::<Value>(bill).unwrap_or(Value::Null)}),
+        ),
+        Intent::SaveReviewedGstBill { bill, previous } => (
+            "save_gst_bill",
+            json!({"bill": serde_json::from_str::<Value>(bill).unwrap_or(Value::Null),
+                "previous": previous}),
         ),
         Intent::CancelGstBill { id } => ("set_gst_bill_state", json!({"id": id, "delete": false})),
         Intent::DeleteGstBill { id } => ("set_gst_bill_state", json!({"id": id, "delete": true})),

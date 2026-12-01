@@ -69,13 +69,15 @@ impl ConfirmationFixture {
                 row.ordered += u64::from(line.line.ordered.get());
                 row.received += u64::from(line.received);
                 row.remaining += u64::from(line.remaining());
-                value = line
-                    .line
-                    .rate
-                    .minor_units()
-                    .checked_mul(i64::from(line.line.ordered.get()))
-                    .and_then(|amount| value.checked_add(amount))
-                    .ok_or(PurchaseError::ReceiptOverflow)?;
+                if role == Role::Owner {
+                    value = line
+                        .line
+                        .rate
+                        .minor_units()
+                        .checked_mul(i64::from(line.line.ordered.get()))
+                        .and_then(|amount| value.checked_add(amount))
+                        .ok_or(PurchaseError::ReceiptOverflow)?;
+                }
             }
             row.value = Money::from_minor_units(value);
             rows.push(row);

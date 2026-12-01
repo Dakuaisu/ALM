@@ -216,7 +216,7 @@ fn bills() -> usize {
         .unwrap_or(BILLS_PER_SEED)
 }
 
-fn setup(seed: u64) -> (Run, Vec<Template>) {
+fn setup(seed: u64, with_sql: bool) -> (Run, Vec<Template>) {
     let mut shop = fixture().unwrap();
     seed_purchasing(&mut shop).unwrap();
     shop.set_checkout_product(
@@ -232,7 +232,9 @@ fn setup(seed: u64) -> (Run, Vec<Template>) {
         .with_clock(|| 1_700_000_000_000);
     local.set_caller("diff-device", "diff-owner");
     local.set_role_caller(Role::Manager, "diff-device", "diff-manager");
-    let pg = PgAuthority::connect(&local);
+    let pg = with_sql.then(|| {
+        PgAuthority::connect(&local).expect("set ALM_PG_URL to the disposable Postgres fixture")
+    });
     let mut run = Run {
         seed,
         step: 0,
@@ -307,8 +309,8 @@ struct Counts {
 }
 
 /// One seed: `bills` bills and the edits, cancels, restores and receipts between them.
-fn run_seed(seed: u64) -> Counts {
-    let (mut run, templates) = setup(seed);
+fn run_seed(seed: u64, with_sql: bool) -> Counts {
+    let (mut run, templates) = setup(seed, with_sql);
     let mut rng = Rng::new(seed);
     let core = run.owner();
     let sell: BTreeMap<u64, i64> = core
@@ -551,7 +553,17 @@ fn new_bill_invariant(run: &Run, draft: &alm_core::ProvisionalDraft, bill: &Post
 }
 
 #[test]
+fn randomized_bills_add_up_locally() {
+    run_bills(false);
+}
+
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn randomized_bills_agree_between_core_and_sql_and_add_up() {
+    run_bills(true);
+}
+
+fn run_bills(with_sql: bool) {
     let seeds: Vec<u64> = match std::env::var("ALM_RANDOM_SEED") {
         Ok(seed) => vec![
             seed.trim_start_matches("0x")
@@ -562,7 +574,7 @@ fn randomized_bills_agree_between_core_and_sql_and_add_up() {
         Err(_) => SEEDS.to_vec(),
     };
     for seed in seeds {
-        let n = run_seed(seed);
+        let n = run_seed(seed, with_sql);
         if bills() >= 100 {
             assert!(n.loose > 0, "seed {seed:#x}: no loose-piece bill posted");
         }
@@ -570,10 +582,10 @@ fn randomized_bills_agree_between_core_and_sql_and_add_up() {
             n.by_manager > 0,
             "seed {seed:#x}: no Manager command committed"
         );
-        let sql = if std::env::var_os("ALM_PG_URL").is_some() {
+        let sql = if with_sql {
             "core and SQL"
         } else {
-            "core only (ALM_PG_URL unset)"
+            "core only"
         };
         println!("seed {seed:#x}: {n:?}; {sql}");
     }

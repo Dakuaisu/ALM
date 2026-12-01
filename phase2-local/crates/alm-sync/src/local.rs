@@ -152,7 +152,7 @@ impl LocalAuthority {
                         _ => return Err(corrupt()),
                     };
                     authority
-                        .commit(&request, &intent, stamp)
+                        .replay(&request, &intent, stamp)
                         .map_err(|_| corrupt())?;
                 }
                 // Journals written before commands were time-stamped.
@@ -160,7 +160,7 @@ impl LocalAuthority {
                     let request = RequestId::new(request).map_err(|_| corrupt())?;
                     let intent = Intent::parse(intent).ok_or_else(corrupt)?;
                     authority
-                        .commit(&request, &intent, system_clock())
+                        .replay(&request, &intent, system_clock())
                         .map_err(|_| corrupt())?;
                 }
                 ["G", bill, number] => {
@@ -294,6 +294,45 @@ impl LocalAuthority {
         file.write_all(format!("{line}\n").as_bytes())
             .and_then(|()| file.sync_all())
             .map_err(|_| AuthorityError::Unavailable)
+    }
+
+    // Historical packet changes meant an exact whole-packet target. Only committed journal
+    // entries get that interpretation; new requests retain DEC-036's blank-loose semantics.
+    fn replay(
+        &mut self,
+        request: &RequestId,
+        intent: &Intent,
+        stamp: u64,
+    ) -> Result<Outcome, AuthorityError> {
+        let mut replayed = intent.clone();
+        if let Intent::CountStock {
+            product,
+            counted,
+            on_hand,
+            loose,
+            on_hand_pieces,
+            pack,
+            ..
+        } = &mut replayed
+            && loose.is_none()
+            && on_hand_pieces.is_none()
+            && pack.is_none()
+            && *counted != *on_hand
+        {
+            let current = self
+                .state
+                .fixture
+                .open_physical_count(Role::Owner, alm_core::ProductId::new(*product))
+                .map_err(rejected)?;
+            *loose = Some(0);
+            *on_hand_pieces = Some(current.on_hand_pieces);
+            *pack = Some(current.pack);
+        }
+        let outcome = self.commit(request, &replayed, stamp)?;
+        if let Some((canonical, _)) = self.requests.get_mut(request.as_str()) {
+            *canonical = intent.canonical();
+        }
+        Ok(outcome)
     }
 
     /// Validates and applies one intent atomically: a failure leaves no effect.

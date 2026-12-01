@@ -11,8 +11,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "alm-app"
 path = "src/main.rs"
 
+[features]
+dev-shop-day = []
+
 [dev-dependencies]
 alm-core = { workspace = true, features = ["demo-fixture", "test-support"] }
+serde_json = { workspace = true }
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }

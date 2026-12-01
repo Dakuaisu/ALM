@@ -227,11 +227,33 @@ impl ConfirmationFixture {
     /// A product ID above every catalog product, for a new entry.
     pub fn next_product_id(&self, role: Role) -> Result<ProductId, ProductEntryError> {
         owner(role)?;
+        // A closed order can still carry frozen stock attribution after its product is gone.
+        let history = self
+            .purchase_orders(role)
+            .map_err(|_| ProductEntryError::AccessDenied)?
+            .iter()
+            .flat_map(|o| &o.items)
+            .flat_map(|line| {
+                line.line
+                    .product_id
+                    .into_iter()
+                    .chain((0..line.receipts().len()).filter_map(|index| {
+                        if let Some(super::super::purchase_orders::ReceiptInventory::Applied(
+                            product,
+                            _,
+                        )) = line.receipt_inventory(index)
+                        {
+                            Some(product)
+                        } else {
+                            None
+                        }
+                    }))
+            });
         self.catalog
-            .products
-            .keys()
+            .product_ids()
+            .chain(history)
+            .map(ProductId::value)
             .max()
-            .copied()
             .unwrap_or(0)
             .checked_add(1)
             .map(ProductId::new)

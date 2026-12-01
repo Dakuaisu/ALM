@@ -249,9 +249,9 @@ impl ConfirmationFixture {
         Ok(&self.purchases.suppliers)
     }
 
+    /// Full order records, including buying costs. Managers use the quantity views.
     pub fn purchase_orders(&self, role: Role) -> Result<&[PurchaseOrder], PurchaseError> {
-        crate::permissions::require(role, crate::permissions::Capability::Purchases)
-            .map_err(|_| PurchaseError::AccessDenied)?;
+        owner(role)?;
         Ok(&self.purchases.orders)
     }
 }

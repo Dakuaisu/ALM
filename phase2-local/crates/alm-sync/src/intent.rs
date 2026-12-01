@@ -128,10 +128,17 @@ pub enum Intent {
         reason: Option<String>,
         note: Option<String>,
         on_hand: u32,
+        loose: Option<u32>,
+        on_hand_pieces: Option<u32>,
+        pack: Option<u32>,
     },
     /// A standalone GST bill record (`GstBill::to_record_text`), numbered by the authority.
     SaveGstBill {
         bill: String,
+    },
+    SaveReviewedGstBill {
+        bill: String,
+        previous: Option<u64>,
     },
     CancelGstBill {
         id: u64,
@@ -179,7 +186,7 @@ impl Intent {
             Self::SaveCustomer(_) => C::SaveCustomer,
             Self::SaveGodown { .. } => C::SaveGodown,
             Self::CountStock { .. } => C::CountStock,
-            Self::SaveGstBill { .. } => C::SaveGstBill,
+            Self::SaveGstBill { .. } | Self::SaveReviewedGstBill { .. } => C::SaveGstBill,
             Self::CancelGstBill { .. } | Self::DeleteGstBill { .. } => C::SetGstBillState,
             Self::ImportGstBill { .. } => C::ImportGstBill,
         }

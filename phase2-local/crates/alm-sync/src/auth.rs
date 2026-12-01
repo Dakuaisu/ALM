@@ -8,7 +8,7 @@ use alm_core::Role;
 use serde_json::{Value, json};
 
 /// Seconds before expiry at which [`GoTrueSession::access_token`] refreshes.
-const REFRESH_MARGIN: u64 = 2;
+const REFRESH_MARGIN: u64 = 75;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AuthError {
@@ -119,21 +119,29 @@ impl GoTrueSession {
     /// # Errors
     /// [`AuthError`]; `Refused` when the refresh token was revoked (signed out elsewhere).
     pub fn refresh(&mut self) -> Result<(), AuthError> {
+        self.renew_access_token().map(drop)
+    }
+
+    /// Refreshes the session and returns the newly issued token regardless of local clock skew.
+    ///
+    /// # Errors
+    /// As [`Self::refresh`].
+    pub fn renew_access_token(&mut self) -> Result<&str, AuthError> {
         let answer = self.post(
             "/token?grant_type=refresh_token",
             None,
             &json!({"refresh_token": self.refresh}),
         )?;
-        self.take(&answer)
+        self.take(&answer)?;
+        Ok(&self.access)
     }
 
-    /// The access token, refreshed first when it expires within two seconds of `now`
-    /// (seconds since the epoch).
+    /// The access token, refreshed before expiry with room for a slow device clock.
     ///
     /// # Errors
     /// As [`Self::refresh`].
     pub fn access_token_at(&mut self, now: u64) -> Result<&str, AuthError> {
-        if now + REFRESH_MARGIN >= self.expires_at {
+        if now.saturating_add(REFRESH_MARGIN) >= self.expires_at {
             self.refresh()?;
         }
         Ok(&self.access)
@@ -151,7 +159,8 @@ impl GoTrueSession {
     ///
     /// # Errors
     /// [`AuthError`]; the session is dropped either way.
-    pub fn sign_out(self) -> Result<(), AuthError> {
+    pub fn sign_out(mut self) -> Result<(), AuthError> {
+        self.access_token()?;
         self.post("/logout", Some(&self.access), &json!({}))
             .map(|_| ())
     }
@@ -188,6 +197,9 @@ impl GoTrueSession {
             .send(body.to_string())
             .map_err(|_| AuthError::Unavailable)?;
         let status = response.status().as_u16();
+        if matches!(status, 408 | 425 | 429 | 500..=599) {
+            return Err(AuthError::Unavailable);
+        }
         let text = response
             .body_mut()
             .read_to_string()
@@ -195,39 +207,54 @@ impl GoTrueSession {
         let value = if text.trim().is_empty() {
             Value::Null
         } else {
-            serde_json::from_str(&text).map_err(|_| AuthError::Invalid)?
+            serde_json::from_str(&text).map_err(|_| AuthError::Unavailable)?
         };
         match status {
             200..=299 => Ok(value),
-            400..=499 => Err(AuthError::Refused(
-                ["error_description", "msg", "message", "error"]
+            400..=499 => {
+                let reason = ["error_description", "msg", "message", "error"]
                     .iter()
-                    .find_map(|k| value[*k].as_str())
-                    .unwrap_or("refused")
-                    .to_owned(),
-            )),
+                    .find_map(|k| value[*k].as_str());
+                if path.ends_with("grant_type=refresh_token") && !refresh_refused(&value, reason) {
+                    return Err(AuthError::Unavailable);
+                }
+                Err(reason.map_or(AuthError::Unavailable, |s| AuthError::Refused(s.to_owned())))
+            }
             _ => Err(AuthError::Unavailable),
         }
     }
 
     fn take(&mut self, answer: &Value) -> Result<(), AuthError> {
         let (Some(access), Some(refresh)) = (
-            answer["access_token"].as_str(),
-            answer["refresh_token"].as_str(),
+            answer["access_token"].as_str().filter(|s| !s.is_empty()),
+            answer["refresh_token"].as_str().filter(|s| !s.is_empty()),
         ) else {
             return Err(AuthError::Invalid);
         };
         let claims = token_claims(access).ok_or(AuthError::Invalid)?;
+        let user = claims["sub"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(AuthError::Invalid)?;
         self.expires_at = answer["expires_at"]
             .as_u64()
             .or_else(|| claims["exp"].as_u64())
             .ok_or(AuthError::Invalid)?;
         access.clone_into(&mut self.access);
         refresh.clone_into(&mut self.refresh);
-        self.user = claims["sub"].as_str().unwrap_or_default().to_owned();
+        user.clone_into(&mut self.user);
         self.email = claims["email"].as_str().unwrap_or_default().to_owned();
         Ok(())
     }
+}
+
+fn refresh_refused(value: &Value, reason: Option<&str>) -> bool {
+    matches!(value["error_code"].as_str(), Some(
+        "refresh_token_not_found" | "refresh_token_already_used" | "session_not_found"
+        | "session_expired" | "user_not_found" | "user_banned"
+    )) || value["error"].as_str() == Some("invalid_grant")
+        // Older GoTrue releases return only a description.
+        || reason.is_some_and(|s| s == "Invalid Refresh Token" || s.starts_with("Invalid Refresh Token:"))
 }
 
 /// The role a JWT's `app_metadata.role` grants; `user_metadata` is never read.

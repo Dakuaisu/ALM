@@ -788,18 +788,11 @@ pub fn sell_piece_crate<A: SalesAuthority>(a: &mut A) {
 
 pub const LEGACY_A: &[u8] = include_bytes!("../../../alm-core/tests/legacy/rehearsal-a.json");
 pub const LEGACY_B: &[u8] = include_bytes!("../../../alm-core/tests/legacy/rehearsal-b.json");
+pub const LEGACY_SCHEMA3: &[u8] =
+    include_bytes!("../../../alm-core/tests/legacy/schema3-authority.json");
 
 pub fn legacy_plan(file: &[u8]) -> Intent {
-    let backup = alm_core::legacy::LegacyBackup::parse(
-        file,
-        alm_core::legacy::MigrateClock {
-            now_ms: 1_767_900_000_000,
-            today: "2026-01-08",
-        },
-    )
-    .unwrap();
-    let mut plan = alm_core::legacy::import::plan(&backup);
-    plan.source = String::from_utf8(file.to_vec()).unwrap();
+    let (_, plan) = alm_core::legacy::import::plan_file(file).unwrap();
     Intent::ImportLegacy(Box::new(plan))
 }
 
@@ -808,6 +801,42 @@ fn legacy(s: &ProjectionSnapshot) -> alm_core::legacy::import::LegacyImports {
         .as_ref()
         .map(|o| o.book.legacy.clone())
         .unwrap_or_default()
+}
+
+pub fn import_legacy_schema3<A: SalesAuthority>(a: &mut A) {
+    let outcome = exercise(
+        a,
+        "legacyschema3",
+        &legacy_plan(LEGACY_SCHEMA3),
+        &legacy_plan(LEGACY_A),
+        None,
+        None,
+        |s| !legacy(s).records.is_empty(),
+    );
+    assert_eq!(outcome, Outcome::Created(1));
+    let imported = legacy(&state(a).1);
+    assert_eq!(
+        imported.manifests[0].count(alm_core::legacy::import::EntryStatus::Quarantined),
+        4
+    );
+}
+
+pub fn import_legacy_b<A: SalesAuthority>(a: &mut A) {
+    let outcome = exercise(
+        a,
+        "legacyb",
+        &legacy_plan(LEGACY_B),
+        &legacy_plan(LEGACY_A),
+        None,
+        None,
+        |s| !legacy(s).records.is_empty(),
+    );
+    assert_eq!(outcome, Outcome::Created(1));
+    let imported = legacy(&state(a).1);
+    assert_eq!(
+        imported.manifests[0].count(alm_core::legacy::import::EntryStatus::Quarantined),
+        2
+    );
 }
 
 /// A legacy file is imported once: a manifest, its records by legacy ID and a quarantine. The
@@ -826,7 +855,7 @@ pub fn import_legacy<A: SalesAuthority>(a: &mut A) {
     assert_eq!(outcome, Outcome::Created(1));
     let first = legacy(&state(a).1);
     let manifest = &first.manifests[0];
-    assert_eq!(manifest.version, "legacy-map-1");
+    assert_eq!(manifest.version, alm_core::legacy::import::MAPPING_VERSION);
     assert_eq!(
         manifest.count(alm_core::legacy::import::EntryStatus::Quarantined),
         4
@@ -857,9 +886,8 @@ pub fn import_legacy<A: SalesAuthority>(a: &mut A) {
     assert!(manager.owner.is_none());
 }
 
-/// The device uploads the legacy file with its plan: the authority refuses a file whose
-/// SHA-256 is not the plan's digest, or a plan without its file, before any effect; the
-/// manifest keeps each record's place in the stored file.
+/// Refuses changed bytes, mapped bodies and pointers without recording an outcome;
+/// accepts the original plan with its raw provenance intact.
 pub fn import_legacy_source<A: SalesAuthority>(a: &mut A) {
     let (_, good) = alm_core::legacy::import::plan_file(LEGACY_A).unwrap();
     let mut tampered = good.clone();
@@ -868,20 +896,27 @@ pub fn import_legacy_source<A: SalesAuthority>(a: &mut A) {
         .replacen("\"amount\": 91,", "\"amount\": 92,", 1);
     let mut missing = good.clone();
     missing.source.clear();
+    let mut changed_body = good.clone();
+    changed_body.records[0].body["name"] = serde_json::json!("Different synthetic name");
+    let mut changed_pointer = good.clone();
+    changed_pointer.quarantine[0].source = "/wrong".into();
     let before = state(a);
-    for (tag, plan) in [("tampered", tampered), ("missing", missing)] {
+    for (tag, plan) in [
+        ("tampered", tampered),
+        ("missing", missing),
+        ("body", changed_body),
+        ("pointer", changed_pointer),
+    ] {
+        let request = req("legacysrc", tag);
         let error = a
-            .submit(
-                Role::Owner,
-                &req("legacysrc", tag),
-                &Intent::ImportLegacy(Box::new(plan)),
-            )
+            .submit(Role::Owner, &request, &Intent::ImportLegacy(Box::new(plan)))
             .expect_err("refused");
         assert!(
             matches!(error, AuthorityError::Rejected(_)),
             "{tag}: {error:?}"
         );
         assert_eq!(state(a), before, "{tag}: no effect");
+        assert_eq!(a.status(Role::Owner, &request), Ok(None));
     }
     let outcome = exercise(
         a,
@@ -1368,6 +1403,17 @@ pub fn save_godown<A: SalesAuthority>(a: &mut A) {
 
 pub fn count_stock<A: SalesAuthority>(a: &mut A) {
     let w = world(a);
+    let snapshot = state(a).1;
+    let product_row = snapshot
+        .owner
+        .as_ref()
+        .unwrap()
+        .book
+        .products
+        .iter()
+        .find(|p| p.id == w.product)
+        .unwrap();
+    let (pieces, pack) = (product_row.piece_qty, product_row.pack_size);
     let count = |product: u64, counted: u32, on_hand: u32| Intent::CountStock {
         product,
         counted,
@@ -1376,6 +1422,13 @@ pub fn count_stock<A: SalesAuthority>(a: &mut A) {
         reason: Some("damage".into()),
         note: Some("conformance".into()),
         on_hand,
+        loose: Some(0),
+        on_hand_pieces: Some(if on_hand == w.on_hand {
+            pieces
+        } else {
+            pieces + 1
+        }),
+        pack: Some(pack),
     };
     let (product, on_hand) = (w.product, w.on_hand);
     exercise(
@@ -1387,6 +1440,83 @@ pub fn count_stock<A: SalesAuthority>(a: &mut A) {
         Some(&count(99_999, 1, 1)),
         |s| stock_of(s, product) == Some(on_hand - 3),
     );
+}
+
+pub fn count_stock_exact_review<A: SalesAuthority>(a: &mut A) {
+    let w = world(a);
+    let before = state(a);
+    let product = before
+        .1
+        .owner
+        .as_ref()
+        .unwrap()
+        .book
+        .products
+        .iter()
+        .find(|p| p.id == w.product)
+        .unwrap();
+    for (role, tag, pieces, pack) in [
+        (
+            Role::Owner,
+            "pieces-owner",
+            product.piece_qty + 1,
+            product.pack_size,
+        ),
+        (
+            Role::Manager,
+            "pieces-manager",
+            product.piece_qty + 1,
+            product.pack_size,
+        ),
+        (
+            Role::Owner,
+            "pack-owner",
+            product.piece_qty,
+            product.pack_size + 1,
+        ),
+        (
+            Role::Manager,
+            "pack-manager",
+            product.piece_qty,
+            product.pack_size + 1,
+        ),
+    ] {
+        let request = req("countexact", tag);
+        let intent = Intent::CountStock {
+            product: w.product,
+            counted: w.on_hand,
+            fridge: Some(3),
+            date: day(),
+            reason: None,
+            note: None,
+            on_hand: w.on_hand,
+            loose: None,
+            on_hand_pieces: Some(pieces),
+            pack: Some(pack),
+        };
+        assert_eq!(
+            a.submit(role, &request, &intent),
+            Err(AuthorityError::StaleReview)
+        );
+        assert_eq!(state(a), before);
+        assert_eq!(a.status(role, &request), Ok(None));
+    }
+}
+
+pub fn import_legacy_old_map_refused<A: SalesAuthority>(a: &mut A) {
+    let (_, mut plan) =
+        alm_core::legacy::import::plan_file(br#"{"meta":{"schema":3},"products":[]}"#).unwrap();
+    plan.version = "legacy-map-1".into();
+    assert!(alm_core::legacy::import::is_canonical(&plan));
+    let intent = Intent::ImportLegacy(Box::new(plan));
+    let before = state(a);
+    let request = req("legacyold", "fresh");
+    assert!(matches!(
+        a.submit(Role::Owner, &request, &intent),
+        Err(AuthorityError::Rejected(_))
+    ));
+    assert_eq!(state(a), before);
+    assert_eq!(a.status(Role::Owner, &request), Ok(None));
 }
 
 /// A standalone GST bill record as the device builds it.
@@ -1470,6 +1600,53 @@ pub fn save_gst_bill<A: SalesAuthority>(a: &mut A) {
         },
     );
     assert_eq!(outcome, Outcome::GstNumber(number));
+
+    let second = a
+        .allocate_gst_number(Role::Owner, &gst_bill_key(59))
+        .unwrap();
+    assert_ne!(number, second);
+    let create = Intent::SaveReviewedGstBill {
+        bill: gst_bill(59, second, "Second Device Buyer"),
+        previous: None,
+    };
+    let request = RequestId::new("gst-second-device-save").unwrap();
+    assert_eq!(
+        a.submit(Role::Owner, &request, &create),
+        Ok(Outcome::GstNumber(second))
+    );
+    assert_eq!(
+        a.submit(Role::Owner, &request, &create),
+        Ok(Outcome::GstNumber(second))
+    );
+    let edit = Intent::SaveReviewedGstBill {
+        bill: gst_bill(59, second, "Edited Buyer"),
+        previous: Some(1),
+    };
+    setup(a, "gst-second-device", "first-editor", &edit);
+    let stale = Intent::SaveReviewedGstBill {
+        bill: gst_bill(59, second, "Another Editor"),
+        previous: Some(1),
+    };
+    assert_eq!(
+        a.submit(
+            Role::Owner,
+            &RequestId::new("gst-second-device-stale").unwrap(),
+            &stale
+        ),
+        Err(AuthorityError::StaleReview)
+    );
+    let (_, snapshot) = state(a);
+    let book = snapshot.owner.unwrap().book;
+    assert!(
+        book.gst_bills
+            .iter()
+            .any(|bill| bill.id.0 == 50 && bill.customer == "Conformance Buyer")
+    );
+    assert!(
+        book.gst_bills
+            .iter()
+            .any(|bill| bill.id.0 == 59 && bill.customer == "Edited Buyer")
+    );
 }
 
 pub fn cancel_gst_bill<A: SalesAuthority>(a: &mut A) {
@@ -1733,24 +1910,45 @@ pub fn two_devices_first_draft<A: SalesAuthority>(a: &mut A) {
 /// One `#[test]` per case for an authority built by `$make`.
 #[macro_export]
 macro_rules! conformance_tests {
-    ($make:expr) => {
+    ($make:expr $(, $mode:meta)?) => {
         $crate::conformance_tests!(
-            $make;
+            $make; [$($mode)?];
             post_sale, cancel_sale, restore_sale, edit_sale, record_receipt, save_cash_day,
             delete_cash_day, add_product, edit_product, delete_product, add_supplier,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
-            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, delete_crate, set_reorder_default, record_restore, import_legacy, import_legacy_source, resolve_legacy_quarantine, save_opening, save_godown,
-            count_stock, allocate_gst_number, save_gst_bill, cancel_gst_bill, delete_gst_bill,
+            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
+            count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft
         );
     };
-    ($make:expr; $($case:ident),+ $(,)?) => {
-        $(
-            #[test]
-            fn $case() {
-                let Some(mut authority) = $make else { return };
-                conformance::$case(&mut authority);
-            }
-        )+
+    ($make:expr; $mode:tt; $($case:ident),+ $(,)?) => {
+        $($crate::conformance_tests!(@case $make; $case; $mode);)+
+    };
+    (@case $make:expr; $case:ident; [$($mode:meta)?]) => {
+        #[test]
+        $(#[$mode])?
+        fn $case() {
+            let mut authority = $make.expect("the local authority fixture must be configured");
+            conformance::$case(&mut authority);
+        }
+    };
+}
+
+#[macro_export]
+macro_rules! legacy_conformance_tests {
+    ($make:expr $(, $mode:meta)?) => {
+        $crate::legacy_conformance_tests!(@case $make; legacy_import_a; import_legacy; [$($mode)?]);
+        $crate::legacy_conformance_tests!(@case $make; legacy_import_b; import_legacy_b; [$($mode)?]);
+        $crate::legacy_conformance_tests!(@case $make; legacy_import_source; import_legacy_source; [$($mode)?]);
+        $crate::legacy_conformance_tests!(@case $make; legacy_import_old_map; import_legacy_old_map_refused; [$($mode)?]);
+        $crate::legacy_conformance_tests!(@case $make; legacy_import_resolution; resolve_legacy_quarantine; [$($mode)?]);
+    };
+    (@case $make:expr; $name:ident; $case:ident; [$($mode:meta)?]) => {
+        #[test]
+        $(#[$mode])?
+        fn $name() {
+            let mut authority = $make.expect("the authority fixture must be configured");
+            conformance::$case(&mut authority);
+        }
     };
 }

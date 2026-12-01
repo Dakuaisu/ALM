@@ -19,7 +19,12 @@ use crate::Trial;
 use crate::screen_tests::{Root, entry};
 
 fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    let value = std::env::var(name).ok().filter(|v| !v.is_empty());
+    assert!(
+        value.is_some(),
+        "missing {name} for the local app REST suite"
+    );
+    value
 }
 
 fn day() -> BillDate {
@@ -132,6 +137,7 @@ fn use_rest(trial: &mut Trial, authority: RestAuthority) {
 }
 
 #[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
 #[allow(clippy::too_many_lines)]
 fn two_devices_through_rest_see_the_same_posted_rows() {
     let (Some(url), Some(owner), Some(manager)) = (
@@ -309,16 +315,19 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
         "300",
     )
     .unwrap();
-    let on_hand = trial
+    let count = trial
         .posted
         .open_physical_count(Role::Owner, alm_core::ProductId::new(2))
-        .unwrap()
-        .on_hand;
+        .unwrap();
+    let (on_hand, on_hand_pieces, pack) = (count.on_hand, count.on_hand_pieces, count.pack);
     trial
         .stock_count(&crate::stock::Count {
             product: "2".into(),
             on_hand: on_hand.to_string(),
+            on_hand_pieces: on_hand_pieces.to_string(),
+            pack: pack.to_string(),
             counted: (on_hand - 1).to_string(),
+            loose: "0".into(),
             fridge: "2".into(),
             reason: "damage".into(),
             note: "dropped".into(),
@@ -537,43 +546,6 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
             .any(|s| s.draft_id == DraftId::new(1) && s.invoice == 1)
     );
 
-    // A legacy backup import through REST from Settings: dry run, explicit confirmation,
-    // manifest and quarantine; the reconciliation from the REST book rows equals the dry run;
-    // a second import changes nothing and nothing is posted.
-    std::fs::create_dir_all(device_a.0.join("legacy-import")).unwrap();
-    std::fs::write(
-        device_a.0.join("legacy-import/ALM_backup_rehearsal.json"),
-        include_bytes!("../../alm-core/tests/legacy/rehearsal-a.json"),
-    )
-    .unwrap();
-    let book = |trial: &mut Trial| trial.projected().unwrap().snapshot.owner.unwrap().book;
-    let before = book(&mut trial);
-    trial.legacy_dry_run("ALM_backup_rehearsal.json").unwrap();
-    let dry = match &trial.legacy.as_ref().unwrap().stage {
-        crate::legacy_import::Stage::DryRun(r) => r.clone(),
-        crate::legacy_import::Stage::Imported { .. } => panic!("a dry run"),
-    };
-    trial.legacy_import_confirm().unwrap();
-    assert!(
-        trial.message.contains("by the REST authority"),
-        "{}",
-        trial.message
-    );
-    let crate::legacy_import::Stage::Imported {
-        manifest, report, ..
-    } = &trial.legacy.as_ref().unwrap().stage
-    else {
-        panic!("imported")
-    };
-    assert_eq!((manifest.id, report), (1, &dry));
-    assert_eq!(report.quarantined.len(), 4);
-    let after = book(&mut trial);
-    trial.legacy_dry_run("ALM_backup_rehearsal.json").unwrap();
-    trial.legacy_import_confirm().unwrap();
-    assert_eq!(book(&mut trial).legacy, after.legacy, "no duplicates");
-    assert_eq!(after.sales, before.sales, "the import posts nothing");
-    trial.legacy_close();
-
     // The Manager (DEC-034: it records payments) and its projection file, which holds no cost
     // field or value.
     trial.set_owner(false).unwrap();
@@ -611,10 +583,109 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
     }
 }
 
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+fn legacy_review_a_through_rest() {
+    legacy_review_through_rest(
+        include_bytes!("../../alm-core/tests/legacy/rehearsal-a.json"),
+        4,
+        Some("amount 10.005 is below a paisa"),
+    );
+}
+
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+fn legacy_review_b_through_rest() {
+    legacy_review_through_rest(
+        include_bytes!("../../alm-core/tests/legacy/rehearsal-b.json"),
+        2,
+        None,
+    );
+}
+
+fn legacy_review_through_rest(bytes: &[u8], quarantined: usize, sub_paisa: Option<&str>) {
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let device_a = Root::new("rest-legacy-review");
+    let mut trial = Trial::open(&device_a.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    trial.set_owner(true).unwrap();
+    std::fs::create_dir_all(device_a.0.join("legacy-import")).unwrap();
+    std::fs::write(
+        device_a.0.join("legacy-import/ALM_backup_rehearsal.json"),
+        bytes,
+    )
+    .unwrap();
+    let book = |trial: &mut Trial| trial.projected().unwrap().snapshot.owner.unwrap().book;
+    let before = book(&mut trial);
+    let (_, mut altered) = alm_core::legacy::import::plan_file(bytes).unwrap();
+    altered.quarantine[0].source = "/wrong".into();
+    assert!(
+        trial
+            .send(&alm_sync::Intent::ImportLegacy(Box::new(altered)))
+            .is_err()
+    );
+    assert_eq!(book(&mut trial).legacy, before.legacy);
+    trial.legacy_dry_run("ALM_backup_rehearsal.json").unwrap();
+    let dry = match &trial.legacy.as_ref().unwrap().stage {
+        crate::legacy_import::Stage::DryRun(r) => r.clone(),
+        crate::legacy_import::Stage::Imported { .. } => panic!("a dry run"),
+    };
+    trial.legacy_import_confirm().unwrap();
+    assert!(
+        trial.message.contains("by the REST authority"),
+        "{}",
+        trial.message
+    );
+    let crate::legacy_import::Stage::Imported {
+        manifest, report, ..
+    } = &trial.legacy.as_ref().unwrap().stage
+    else {
+        panic!("imported")
+    };
+    assert_eq!((manifest.id, report), (1, &dry));
+    assert_eq!(report.quarantined.len(), quarantined);
+    if let Some(reason) = sub_paisa {
+        assert!(manifest.entries.iter().any(|entry| {
+            entry.legacy_id == "pay_4" && entry.reason == reason && entry.source == "/payments/0"
+        }));
+    } else {
+        assert!(manifest.entries.iter().any(|entry| {
+            entry.kind == "product"
+                && entry.legacy_id.starts_with("p_mig")
+                && entry.authority_id.is_some()
+        }));
+        for id in ["stockLog[0]", "godown[0]"] {
+            assert!(
+                manifest
+                    .entries
+                    .iter()
+                    .any(|entry| { entry.legacy_id == id && entry.reason == "no legacy ID" })
+            );
+        }
+    }
+    let after = book(&mut trial);
+    trial.legacy_dry_run("ALM_backup_rehearsal.json").unwrap();
+    trial.legacy_import_confirm().unwrap();
+    assert_eq!(book(&mut trial).legacy, after.legacy, "no duplicates");
+    assert_eq!(after.sales, before.sales, "the import posts nothing");
+    trial.legacy_close();
+}
+
 /// Owner review in REST mode names each item line from the catalog the device pulled from
 /// the REST authority, as Sales and the bill do (OPEN-013); it reads only, so it can run beside
 /// the other REST tests on the same database.
 #[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
 fn owner_review_in_rest_mode_names_item_lines_from_the_pulled_catalog() {
     let (Some(url), Some(owner), Some(manager)) = (
         env("ALM_REST_URL"),
@@ -656,6 +727,7 @@ fn owner_review_in_rest_mode_names_item_lines_from_the_pulled_catalog() {
 /// synthetic role switch; the role comes from the token; signing out removes the account's
 /// posted data from the device; after a restart the person signs in again.
 #[test]
+#[ignore = "requires the disposable local GoTrue and PostgREST stack"]
 fn people_sign_in_with_their_own_accounts_and_the_role_comes_from_the_token() {
     use crate::dev_authority::{LoginForm, RestForm};
     let (Some(url), Some(auth), Some(owner), Some(manager), Some(password)) = (
@@ -790,6 +862,7 @@ fn shop_today() -> BillDate {
 /// stock and closes today's Cash Book; no screen or device file shows a cost or profit; the
 /// Owner then sees each of these in the activity log under the Manager's login email.
 #[test]
+#[ignore = "requires the disposable local GoTrue and PostgREST stack"]
 fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
     use crate::dev_authority::{LoginForm, RestForm};
     use alm_sync::Intent;
@@ -927,9 +1000,10 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
     );
     let po = trial
         .posted
-        .purchase_orders(Role::Manager)
+        .purchase_order_list(Role::Manager)
         .unwrap()
-        .last()
+        .rows
+        .first()
         .unwrap()
         .id
         .index();
@@ -949,11 +1023,19 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
         .find(|r| r.product == 2)
         .unwrap()
         .on_hand;
+    let count = trial
+        .posted
+        .open_physical_count(Role::Manager, alm_core::ProductId::new(2))
+        .unwrap();
+    let (on_hand_pieces, pack) = (count.on_hand_pieces, count.pack);
     trial
         .stock_count(&crate::stock::Count {
             product: "2".into(),
             on_hand: soda.to_string(),
+            on_hand_pieces: on_hand_pieces.to_string(),
+            pack: pack.to_string(),
             counted: (soda - 1).to_string(),
+            loose: "0".into(),
             fridge: String::new(),
             reason: "damage".into(),
             note: String::new(),

@@ -177,6 +177,11 @@ pub struct GstBill {
     pub dispatch: String,
     pub cancelled: bool,
     pub created: u64,
+    /// Optimistic revision of this saved bill, distinct from its issued number.
+    #[serde(skip_serializing_if = "record::unversioned")]
+    pub edit_version: u64,
+    #[serde(rename = "jurisdiction", skip_serializing_if = "Option::is_none")]
+    pub legacy_jurisdiction: Option<GstJurisdiction>,
     pub lines: Vec<GstBillLine>,
 }
 

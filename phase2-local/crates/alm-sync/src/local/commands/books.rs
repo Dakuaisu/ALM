@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 
 use alm_core::confirmation::{
     CrateTemplate, GstBillId, ManualGodownError, ManualGodownInput, OpeningBalance,
-    PhysicalCountInput, StockCountReason,
+    PhysicalCountError, PhysicalCountInput, StockCountReason,
 };
 use alm_core::{CrateComponent, DraftCustomerId, ProductId, SaleUnit};
 
@@ -118,14 +118,19 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
             reason,
             note,
             on_hand,
+            loose,
+            on_hand_pieces,
+            pack,
         } => {
             let product = ProductId::new(*product);
             let current = state
                 .fixture
                 .open_physical_count(ROLE, product)
-                .map_err(rejected)?
-                .on_hand;
-            if current != *on_hand {
+                .map_err(rejected)?;
+            if on_hand_pieces.is_some_and(|n| n != current.on_hand_pieces)
+                || pack.is_some_and(|n| n != current.pack)
+                || (on_hand_pieces.is_none() && pack.is_none() && current.on_hand != *on_hand)
+            {
                 return Err(AuthorityError::StaleReview);
             }
             let reason: Option<StockCountReason> = match reason {
@@ -133,6 +138,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                 None => None,
             };
             let counted = counted.to_string();
+            let loose = loose.map(|n| n.to_string());
             let fridge = fridge.map(|f| f.to_string());
             state
                 .fixture
@@ -141,25 +147,49 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                     PhysicalCountInput {
                         product,
                         counted: &counted,
+                        loose: loose.as_deref(),
+                        on_hand_pieces: *on_hand_pieces,
+                        pack: *pack,
                         fridge: fridge.as_deref(),
                         date: *date,
                         reason,
                         note: note.as_deref(),
                     },
                 )
-                .map_err(rejected)?;
+                .map_err(|error| match error {
+                    PhysicalCountError::StaleReview => AuthorityError::StaleReview,
+                    PhysicalCountError::MissingLoosePieces => {
+                        said("Enter loose pieces (0 if none).")
+                    }
+                    PhysicalCountError::InvalidLoosePieces => {
+                        said("Loose pieces must be a whole number.")
+                    }
+                    other => rejected(other),
+                })?;
             Ok(Outcome::Done)
         }
-        Intent::SaveGstBill { bill: text } => {
-            let bill = bill(text)?;
+        Intent::SaveGstBill { bill: text } | Intent::SaveReviewedGstBill { bill: text, .. } => {
+            let mut bill = bill(text)?;
             let ledger = state.fixture.gst_bill_ledger(ROLE).map_err(rejected)?;
-            let expected = match ledger.bills.iter().find(|b| b.id == bill.id) {
+            let saved = ledger.bills.iter().find(|b| b.id == bill.id);
+            let expected = match saved {
                 Some(saved) => Some(saved.number.0),
                 None => state.gst.get(&gst_bill_key(bill.id.0)).copied(),
             };
             if expected != Some(bill.number.0) {
                 return Err(AuthorityError::StaleReview);
             }
+            let previous = match intent {
+                Intent::SaveReviewedGstBill { previous, .. } => *previous,
+                _ => None,
+            };
+            if saved.map(|saved| saved.edit_version) != previous {
+                return Err(AuthorityError::StaleReview);
+            }
+            bill.edit_version = previous
+                .unwrap_or_default()
+                .checked_add(1)
+                .ok_or(AuthorityError::Invalid)?;
             let number = bill.number.0;
             state
                 .fixture

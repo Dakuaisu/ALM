@@ -234,6 +234,330 @@ fn journal_replay_restores_state_requests_and_gst_numbers() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn old_changed_packet_count_replays_without_admitting_new_blank_counts() {
+    let dir = scratch_retry::create(&std::env::temp_dir(), "alm-count-replay-").unwrap();
+    let path = dir.join("journal.txt");
+    let mut shop = fixture().unwrap();
+    shop.set_checkout_product(
+        ProductId::new(1),
+        alm_core::confirmation::ProductTerms {
+            pack: NonZeroU32::new(3).unwrap(),
+            piece_price: Money::from_minor_units(5_000),
+            case_price: Money::from_minor_units(12_000),
+        },
+    )
+    .unwrap();
+    let count = shop
+        .open_physical_count(Role::Owner, ProductId::new(1))
+        .unwrap();
+    let old = Intent::CountStock {
+        product: 1,
+        counted: count.on_hand + 1,
+        fridge: None,
+        date: day(),
+        reason: None,
+        note: None,
+        on_hand: count.on_hand,
+        loose: None,
+        on_hand_pieces: None,
+        pack: None,
+    };
+    let target = (count.on_hand + 1) * count.pack;
+    std::fs::write(
+        &path,
+        format!("R\told-count\t{}\t1700000000000\n", old.canonical()),
+    )
+    .unwrap();
+    let recovered = LocalAuthority::open(&path, shop.clone(), directory()).unwrap();
+    assert_eq!(
+        recovered.fixture().product_stock_pieces(ProductId::new(1)),
+        Some(target)
+    );
+    assert_eq!(
+        recovered.lookup(Role::Owner, &request("old-count"), &old),
+        Ok(alm_sync::Lookup::Committed(Outcome::Done))
+    );
+    let mut fresh = LocalAuthority::new(shop, directory());
+    assert!(matches!(
+        fresh.submit(Role::Owner, &request("new-count"), &old),
+        Err(AuthorityError::Rejected(_))
+    ));
+    assert_eq!(fresh.checkpoint(), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn exact_counts_allow_both_roles_and_preserve_atomicity() {
+    use alm_core::confirmation::manual_cashbook::ManualCashBook;
+    use alm_core::confirmation::{PhysicalCountInput, ProductTerms};
+    let product = ProductId::new(1);
+    for role in [Role::Owner, Role::Manager] {
+        for (counted, loose, expected) in [
+            (4, None, Some(27)),
+            (4, Some(0), Some(24)),
+            (4, Some(3), Some(27)),
+            (5, None, None),
+            (5, Some(0), Some(30)),
+            (3, Some(8), Some(26)),
+            (u32::MAX, Some(1), None),
+        ] {
+            let mut shop = fixture().unwrap();
+            shop.set_checkout_product(
+                product,
+                ProductTerms {
+                    pack: NonZeroU32::new(6).unwrap(),
+                    piece_price: Money::from_minor_units(2_000),
+                    case_price: Money::from_minor_units(12_000),
+                },
+            )
+            .unwrap();
+            shop.submit_physical_count(
+                Role::Owner,
+                PhysicalCountInput {
+                    product,
+                    counted: "4",
+                    loose: Some("3"),
+                    on_hand_pieces: None,
+                    pack: None,
+                    fridge: None,
+                    date: day(),
+                    reason: None,
+                    note: None,
+                },
+            )
+            .unwrap();
+            let mut authority = LocalAuthority::new(shop, directory());
+            let before = authority
+                .fixture()
+                .owner_book(Role::Owner, &ManualCashBook::default())
+                .unwrap();
+            let id = request("exact-count");
+            let intent = Intent::CountStock {
+                product: 1,
+                counted,
+                loose,
+                on_hand: 4,
+                on_hand_pieces: Some(27),
+                pack: Some(6),
+                fridge: Some(2),
+                date: day(),
+                reason: None,
+                note: None,
+            };
+            let result = authority.submit(role, &id, &intent);
+            let held = authority
+                .fixture()
+                .open_physical_count(role, product)
+                .unwrap();
+            let after = authority
+                .fixture()
+                .owner_book(Role::Owner, &ManualCashBook::default())
+                .unwrap();
+            let moved = expected.is_some_and(|n| n != 27);
+            assert_eq!(held.on_hand_pieces, expected.unwrap_or(27));
+            assert_eq!(held.fridge, if expected.is_some() { 2 } else { 0 });
+            assert_eq!(
+                after.settings.movement,
+                before.settings.movement + u64::from(moved)
+            );
+            if !moved {
+                assert_eq!(after.products[0].lots, before.products[0].lots);
+            }
+            if expected.is_some() {
+                assert_eq!(result, Ok(Outcome::Done));
+            } else {
+                assert!(matches!(result, Err(AuthorityError::Rejected(_))));
+                assert_eq!(authority.status(role, &id), Ok(None));
+                assert_eq!(authority.checkpoint(), 0);
+            }
+            let book = authority
+                .pull(Role::Owner, None)
+                .unwrap()
+                .snapshot
+                .unwrap()
+                .owner
+                .unwrap()
+                .book;
+            assert_eq!(book.activity.len(), usize::from(moved));
+        }
+        let mut single = seeded();
+        let held = single.fixture().open_physical_count(role, product).unwrap();
+        let intent = Intent::CountStock {
+            product: 1,
+            counted: 7,
+            loose: None,
+            on_hand: held.on_hand,
+            on_hand_pieces: Some(held.on_hand_pieces),
+            pack: Some(1),
+            fridge: None,
+            date: day(),
+            reason: None,
+            note: None,
+        };
+        assert_eq!(
+            single.submit(role, &request("pack-one"), &intent),
+            Ok(Outcome::Done)
+        );
+        assert_eq!(single.fixture().product_stock_pieces(product), Some(7));
+    }
+}
+
+#[test]
+fn count_review_goes_stale_when_pack_changes_even_at_zero_stock() {
+    for role in [Role::Owner, Role::Manager] {
+        let mut shop = fixture().unwrap();
+        let terms = |pack| alm_core::confirmation::ProductTerms {
+            pack: NonZeroU32::new(pack).unwrap(),
+            piece_price: Money::from_minor_units(5_000),
+            case_price: Money::from_minor_units(12_000),
+        };
+        shop.set_checkout_product(ProductId::new(1), terms(3))
+            .unwrap();
+        let current = shop
+            .open_physical_count(Role::Owner, ProductId::new(1))
+            .unwrap();
+        let (pieces, pack) = (current.on_hand_pieces, current.pack);
+        shop.submit_physical_count(
+            Role::Owner,
+            alm_core::confirmation::PhysicalCountInput {
+                product: ProductId::new(1),
+                counted: "0",
+                loose: Some("0"),
+                on_hand_pieces: Some(pieces),
+                pack: Some(pack),
+                fridge: None,
+                date: day(),
+                reason: None,
+                note: None,
+            },
+        )
+        .unwrap();
+        let mut authority = LocalAuthority::new(shop, directory());
+        let intent = Intent::CountStock {
+            product: 1,
+            counted: 0,
+            fridge: Some(5),
+            date: day(),
+            reason: None,
+            note: None,
+            on_hand: 0,
+            loose: None,
+            on_hand_pieces: Some(0),
+            pack: Some(3),
+        };
+        authority
+            .fixture_mut()
+            .set_checkout_product(ProductId::new(1), terms(4))
+            .unwrap();
+        let checkpoint = authority.checkpoint();
+        let request = request("stale-pack");
+        assert_eq!(
+            authority.submit(role, &request, &intent),
+            Err(AuthorityError::StaleReview)
+        );
+        assert_eq!(authority.checkpoint(), checkpoint);
+        assert_eq!(authority.status(role, &request), Ok(None));
+        assert_eq!(
+            authority
+                .fixture()
+                .open_physical_count(Role::Owner, ProductId::new(1))
+                .unwrap()
+                .fridge,
+            0
+        );
+    }
+}
+
+#[test]
+fn count_review_goes_stale_after_a_one_piece_crate_sale_without_changing_whole_packets() {
+    use alm_core::{CrateComponent, CrateRow, SaleUnit};
+    let seed = alm_sync::shop_day::opening().unwrap();
+    let product = alm_sync::shop_day::PRODUCT;
+    let mut authority = LocalAuthority::new(seed.shop, seed.directory);
+    let mut draft = ProvisionalDraft::new(DraftId::new(401), Vec::new())
+        .with_customer(DraftCustomer::Selected {
+            id: alm_core::DraftCustomerId::new(alm_sync::shop_day::CUSTOMER.into()),
+            name: alm_sync::shop_day::NAME.into(),
+        })
+        .with_bill_date(Some(day()))
+        .with_loading_rate(alm_sync::shop_day::LOADING);
+    let push_piece = |draft: &mut ProvisionalDraft| {
+        draft.add_crate_row(
+            CrateRow::new(
+                NonZeroU32::MIN,
+                vec![CrateComponent::new(
+                    product,
+                    NonZeroU32::MIN,
+                    SaleUnit::Piece,
+                )],
+            )
+            .with_price("One Loose".into(), Money::from_minor_units(500)),
+        );
+    };
+    push_piece(&mut draft);
+    let post = |draft| SaleIntent {
+        draft,
+        date: day(),
+        paid: Money::from_minor_units(0),
+        prices: Vec::new(),
+    };
+    authority
+        .post_sale(
+            Role::Manager,
+            &request("open-with-loose"),
+            &post(draft.clone()),
+        )
+        .unwrap();
+    let held = authority
+        .fixture()
+        .open_physical_count(Role::Manager, product)
+        .unwrap();
+    assert_eq!((held.on_hand, held.on_hand_pieces), (0, 1));
+    let count = Intent::CountStock {
+        product: product.value(),
+        counted: held.on_hand,
+        loose: None,
+        on_hand: held.on_hand,
+        on_hand_pieces: Some(held.on_hand_pieces),
+        pack: Some(held.pack),
+        fridge: Some(7),
+        date: day(),
+        reason: None,
+        note: None,
+    };
+    let mut second = ProvisionalDraft::new(DraftId::new(402), Vec::new())
+        .with_customer(draft.customer().clone())
+        .with_bill_date(Some(day()))
+        .with_loading_rate(alm_sync::shop_day::LOADING);
+    push_piece(&mut second);
+    authority
+        .post_sale(
+            Role::Manager,
+            &request("one-piece-between-open-save"),
+            &post(second),
+        )
+        .unwrap();
+    for (role, key) in [
+        (Role::Owner, "stale-owner"),
+        (Role::Manager, "stale-manager"),
+    ] {
+        assert_eq!(
+            authority.submit(role, &request(key), &count),
+            Err(AuthorityError::StaleReview)
+        );
+        assert_eq!(authority.status(role, &request(key)), Ok(None));
+    }
+    let actual = authority
+        .fixture()
+        .open_physical_count(Role::Owner, product)
+        .unwrap();
+    assert_eq!(
+        (actual.on_hand, actual.on_hand_pieces, actual.fridge),
+        (0, 0, 0)
+    );
+}
+
 /// DEC-034: a Manager's pull holds its customers and cost-free book beside the catalog, and no
 /// owner values or sales list.
 #[test]
@@ -314,13 +638,7 @@ fn pull_uses_the_hosted_row_format() {
 /// (OPEN-003); the report computed before the import (dry run) is the same.
 #[test]
 fn legacy_imports_reconcile_against_the_authority_rows() {
-    use alm_core::legacy::{
-        LegacyBackup, LineStatus, MigrateClock, dry_run, live_numbers, reconcile,
-    };
-    let clock = MigrateClock {
-        now_ms: 1_767_900_000_000,
-        today: "2026-01-08",
-    };
+    use alm_core::legacy::{LineStatus, dry_run_plan, live_numbers, reconcile};
     for (file, bytes, quarantined, unexplained) in [
         (
             "rehearsal-a",
@@ -336,7 +654,7 @@ fn legacy_imports_reconcile_against_the_authority_rows() {
         ),
     ] {
         let mut authority = seeded();
-        let backup = LegacyBackup::parse(bytes, clock).unwrap();
+        let (backup, plan) = alm_core::legacy::import::plan_file(bytes).unwrap();
         let book = |a: &LocalAuthority| {
             a.pull(Role::Owner, None)
                 .unwrap()
@@ -347,9 +665,7 @@ fn legacy_imports_reconcile_against_the_authority_rows() {
                 .book
         };
         let before = book(&authority);
-        let dry = dry_run(&backup, &before.legacy, live_numbers(&before));
-        let mut plan = alm_core::legacy::import::plan(&backup);
-        plan.source = String::from_utf8(bytes.to_vec()).unwrap();
+        let dry = dry_run_plan(&backup, &plan, &before.legacy, live_numbers(&before));
         let Ok(Outcome::Created(id)) = authority.submit(
             Role::Owner,
             &request(&format!("legacy-{file}")),

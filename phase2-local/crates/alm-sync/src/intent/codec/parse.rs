@@ -203,9 +203,28 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
             reason: f.opt("reason", unescape)?,
             note: f.opt("note", unescape)?,
             on_hand: f.num("onhand")?,
+            loose: if f.get("loose").is_some() {
+                f.opt("loose", |t| t.parse().ok())?
+            } else {
+                None
+            },
+            on_hand_pieces: if f.get("pieces").is_some() {
+                f.opt("pieces", |t| t.parse().ok())?
+            } else {
+                None
+            },
+            pack: if f.get("pack").is_some() {
+                f.opt("pack", |t| t.parse().ok())?
+            } else {
+                None
+            },
         },
         "gst" => Intent::SaveGstBill {
             bill: f.text("bill")?,
+        },
+        "gst-reviewed" => Intent::SaveReviewedGstBill {
+            bill: f.text("bill")?,
+            previous: f.opt("previous", |t| t.parse().ok())?,
         },
         "gstcancel" => Intent::CancelGstBill { id: f.num("id")? },
         "gstdel" => Intent::DeleteGstBill { id: f.num("id")? },

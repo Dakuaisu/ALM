@@ -66,6 +66,9 @@ pub(super) fn replay(fixture: &mut ConfirmationFixture, sale: DraftId, supplier:
     let input = PhysicalCountInput {
         product: B,
         counted: "5",
+        loose: Some("0"),
+        on_hand_pieces: None,
+        pack: None,
         fridge: None,
         date: feb(15),
         reason: Some(StockCountReason::CountCorrection),
@@ -73,6 +76,8 @@ pub(super) fn replay(fixture: &mut ConfirmationFixture, sale: DraftId, supplier:
     };
     let initial_count = PhysicalCount {
         on_hand: 3,
+        on_hand_pieces: 18,
+        pack: 6,
         fridge: 0,
         movements: &[],
     };

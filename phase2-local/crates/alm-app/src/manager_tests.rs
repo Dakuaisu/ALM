@@ -435,11 +435,19 @@ fn a_manager_receives_counts_and_lists_stock_without_costs() {
     );
 
     // Counting stock, the godown list and a crate template.
+    let count = trial
+        .posted
+        .open_physical_count(Role::Manager, alm_core::ProductId::new(2))
+        .unwrap();
+    let (on_hand_pieces, pack) = (count.on_hand_pieces, count.pack);
     trial
         .stock_count(&crate::stock::Count {
             product: "2".into(),
             on_hand: "44".into(),
+            on_hand_pieces: on_hand_pieces.to_string(),
+            pack: pack.to_string(),
             counted: "43".into(),
+            loose: "0".into(),
             fridge: String::new(),
             reason: "damage".into(),
             note: String::new(),

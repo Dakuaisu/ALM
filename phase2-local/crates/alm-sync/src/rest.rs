@@ -71,7 +71,7 @@ impl RestAuthority {
         self
     }
 
-    /// Calls one RPC function as `role`. A role without a token is denied before sending.
+    /// Calls one RPC function as `role`. A role without a token cannot send a request.
     ///
     /// # Errors
     /// The function's refusal as a typed error; `Unavailable` when no answer arrived.
@@ -92,7 +92,7 @@ impl RestAuthority {
             .iter()
             .find(|(r, _)| *r == role)
             .map(|(_, t)| t)
-            .ok_or(AuthorityError::Denied)?;
+            .ok_or(AuthorityError::SignedOut)?;
         let mut request = self.agent.post(&format!("{}/rpc/{function}", self.base));
         if let Some(limit) = limit {
             request = request.config().timeout_global(Some(limit)).build();
@@ -116,7 +116,11 @@ impl RestAuthority {
         let value: Value = if body.trim().is_empty() {
             Value::Null
         } else {
-            serde_json::from_str(&body).map_err(|_| AuthorityError::Unavailable)?
+            match serde_json::from_str(&body) {
+                Ok(value) => value,
+                Err(_) if matches!(status, 401 | 403) => Value::Null,
+                Err(_) => return Err(AuthorityError::Unavailable),
+            }
         };
         match status {
             200..=299 => Ok(value),
@@ -136,7 +140,7 @@ fn refusal(status: u16, value: &Value) -> AuthorityError {
         // claim not valid.
         Some("PGRST301" | "PGRST302" | "PGRST303") => AuthorityError::SignedOut,
         _ => match status {
-            401 | 403 => AuthorityError::Denied,
+            401 | 403 => AuthorityError::GatewayAuth,
             400 | 404 | 409 | 422 => AuthorityError::Invalid,
             _ => AuthorityError::Unavailable,
         },

@@ -56,7 +56,10 @@ fn fixture() -> ConfirmationFixture {
             Role::Owner,
             PhysicalCountInput {
                 product,
-                counted: "4",
+                counted: "3", // a changed count, not a fridge-only save of displayed stock
+                loose: Some("0"),
+                on_hand_pieces: None,
+                pack: None,
                 fridge: None,
                 date: day(5, 2),
                 reason: None,
@@ -84,7 +87,7 @@ fn movement_range_uses_frozen_piece_events_and_denies_manager() {
             rows[0].closing,
             rows[0].pack.get()
         ),
-        (30, 1, -5, 24, 6)
+        (30, 1, -11, 18, 6)
     );
     assert_eq!(
         fixture.open_piece_movement_range(Role::Manager, range),
@@ -104,7 +107,7 @@ fn range_boundaries_are_inclusive_and_match_the_daily_register() {
             rows[0].adjustment,
             rows[0].closing
         ),
-        (29, 0, -5, 24)
+        (29, 0, -11, 18)
     );
     let single = MovementRange::new(day(4, 30), day(4, 30)).unwrap();
     assert_eq!(
@@ -257,6 +260,6 @@ fn period_receipts_keep_the_pack_recorded_when_stock_was_received() {
             rows[0].closing,
             rows[0].pack.get()
         ),
-        (29, 6, -5, 30, 4)
+        (29, 6, -11, 24, 4)
     );
 }

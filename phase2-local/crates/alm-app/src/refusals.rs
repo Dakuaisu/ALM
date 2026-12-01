@@ -8,6 +8,8 @@ pub(crate) const NO_ITEM: &str = "Add at least one item with quantity";
 pub(crate) const ENTER_AMOUNT: &str = "Enter amount";
 /// DEC-034: what a Manager reads for an Owner-only action.
 pub(crate) const OWNER_ONLY: &str = alm_core::permissions::OWNER_ONLY;
+pub(crate) const ENTER_LOOSE: &str = "Enter loose pieces (0 if none).";
+pub(crate) const INVALID_LOOSE: &str = "Loose pieces must be a whole number.";
 const FALLBACK: &str = "That didn't work — check the entries and try again.";
 
 fn wording(token: &str) -> Option<&'static str> {
@@ -25,6 +27,8 @@ fn wording(token: &str) -> Option<&'static str> {
         "ItemNameRequired" => "Enter item name",
         "MissingSupplier" => "Enter supplier",
         "InvalidCount" | "InvalidFridgeCount" => "Enter the counted quantity",
+        "MissingLoosePieces" => ENTER_LOOSE,
+        "InvalidLoosePieces" => INVALID_LOOSE,
         "InvalidCases" | "QuantityOutOfRange" => "Enter quantity (cases)",
         "InvalidReceipt" => "Enter at least one quantity to receive",
         "InvalidAmount" | "Invalid" | "InvalidPrice" => ENTER_AMOUNT,
@@ -115,7 +119,11 @@ pub(crate) fn crate_pricing(error: &alm_core::confirmation::ConfirmationError) -
 /// SQL and REST refusals carry the authority's reason text (`invalid_terms: whole packs`).
 fn reason(text: &str) -> Option<&'static str> {
     let text = text.to_ascii_lowercase();
-    Some(if text.contains("whole packs") {
+    Some(if text.contains("enter loose pieces (0 if none)") {
+        ENTER_LOOSE
+    } else if text.contains("loose pieces must be a whole number") {
+        INVALID_LOOSE
+    } else if text.contains("whole packs") {
         PIECES
     } else if text.contains("stock") {
         "Not enough stock for this bill."

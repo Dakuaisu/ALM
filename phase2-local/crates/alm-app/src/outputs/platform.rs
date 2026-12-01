@@ -25,7 +25,7 @@ pub(super) fn handoff(
     file: ShareFile,
     web_share: Option<bool>,
 ) -> Result<ShareOutput, String> {
-    if web_share.unwrap_or(false) {
+    if web_share.unwrap_or(false) && trial.rehearsal.is_none() {
         return Ok(ShareOutput::File(file));
     }
     let path = trial.save_output(&file.name, &file.bytes)?;
@@ -73,8 +73,11 @@ pub fn bill_image_share(
 /// Opens a WhatsApp link in the desktop browser; only wa.me links are accepted.
 #[tauri::command(async)]
 pub fn open_url(state: State<'_, AppState>, url: String) -> Result<(), String> {
-    let _trial = state.lock()?;
-    if !url.starts_with("https://wa.me/") {
+    let trial = state.lock()?;
+    if trial.rehearsal.is_some() {
+        return Err("External links are disabled during the offline shop day.".into());
+    }
+    if !whatsapp_link(&url) {
         return Err("Only WhatsApp links can be opened.".into());
     }
     #[cfg(target_os = "macos")]
@@ -83,9 +86,16 @@ pub fn open_url(state: State<'_, AppState>, url: String) -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
-    std::process::Command::new("cmd")
-        .args(["/C", "start", "", &url])
+    std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", &url])
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn whatsapp_link(url: &str) -> bool {
+    url.starts_with("https://wa.me/")
+        && url
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b":/-._~%?=".contains(&b))
 }

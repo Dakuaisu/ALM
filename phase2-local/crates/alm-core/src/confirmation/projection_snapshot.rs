@@ -19,13 +19,14 @@ impl ConfirmationFixture {
         today: Option<BillDate>,
     ) -> Result<ProjectionSnapshot, ConfirmationError> {
         let catalog = directory
-            .products
-            .iter()
-            .filter(|product| self.catalog.item_name(product.id).is_some())
-            .map(|product| ProjectedProduct {
-                id: product.id.value(),
-                name: product.name.to_owned(),
-                rate: product.provisional_rate,
+            .products(self)
+            .filter_map(|(id, name)| {
+                let (_, rate, _) = directory.provisional_terms(self, id)?;
+                Some(ProjectedProduct {
+                    id: id.value(),
+                    name: name.to_owned(),
+                    rate,
+                })
             })
             .collect();
         if role != Role::Owner {

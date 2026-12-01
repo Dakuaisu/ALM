@@ -9,8 +9,9 @@ impl Trial {
     pub(crate) fn purchase_id(&self, index: u64) -> Result<PurchaseOrderId, String> {
         let role = self.require(alm_core::permissions::Capability::Purchases)?;
         self.posted
-            .purchase_orders(role)
+            .purchase_order_list(role)
             .map_err(refusal)?
+            .rows
             .iter()
             .map(|order| order.id)
             .find(|id| u64::try_from(id.index()).is_ok_and(|i| i == index))

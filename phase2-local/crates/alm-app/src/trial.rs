@@ -113,6 +113,8 @@ pub(crate) struct Trial {
     /// The shop archive holding shared settings (business profile, default reorder level).
     pub(crate) shop: alm_store::synthetic_read_model::Store,
     pub(crate) device_root: std::path::PathBuf,
+    pub(crate) backup_session_generation: u64,
+    pub(crate) rehearsal: Option<crate::shop_day::Run>,
     /// This device's identity in the authority's activity log.
     pub(crate) device_id: String,
     /// The last restored backup, opened read-only at a fresh path.
@@ -129,31 +131,45 @@ pub(crate) const REVOKED: &str = "Access to this account was revoked by the auth
 
 impl Trial {
     pub(crate) fn open(device_root: &Path, today: Option<BillDate>) -> Result<Self, String> {
-        let drafts = LocalSales::open_manager_account(device_root, ACCOUNT).map_err(text)?;
-        let gst = GstBillDatabase::open_scoped(device_root, ACCOUNT).map_err(text)?;
-        let outbox = Outbox::open_scoped(device_root, ACCOUNT).map_err(text)?;
-        let projection =
-            ProjectionStore::open_scoped(device_root, ACCOUNT, Role::Owner).map_err(text)?;
-        let mut authority = demo_fixture::fixture().map_err(refusal)?;
-        demo_fixture::seed_purchasing(&mut authority).map_err(refusal)?;
-        // The simulated authority's sample GST bill (seed data, like the demo customers).
-        let draft = GstBillDraft {
-            customer: "Synthetic GST Buyer",
-            cust_addr: "12 Synthetic Lane, Kanpur",
-            transporter: "Synthetic Roadways",
-            lines: &GST_LINES,
-            ..authority
-                .new_gst_bill_draft(
-                    Role::Owner,
-                    TRIAL_BILL,
-                    BillDate::new(2025, 4, 2).map_err(refusal)?,
-                )
-                .map_err(refusal)?
+        Self::open_inner(device_root, today, None)
+    }
+
+    pub(crate) fn open_shop_day(
+        device_root: &Path,
+        run: crate::shop_day::Run,
+    ) -> Result<Self, String> {
+        let trial = Self::open_inner(device_root, alm_sync::shop_day::day(), Some(run))?;
+        if let Some(run) = &trial.rehearsal {
+            run.ready().map_err(text)?;
+        }
+        Ok(trial)
+    }
+
+    fn open_inner(
+        device_root: &Path,
+        today: Option<BillDate>,
+        rehearsal: Option<crate::shop_day::Run>,
+    ) -> Result<Self, String> {
+        let account = if rehearsal.is_some() {
+            crate::shop_day::MANAGER
+        } else {
+            ACCOUNT
         };
-        authority
-            .save_gst_bill(Role::Owner, &draft, &mut |_| {})
-            .map_err(refusal)?;
-        let directory = demo_fixture::directory();
+        let role = if rehearsal.is_some() {
+            Role::Manager
+        } else {
+            Role::Owner
+        };
+        let drafts = LocalSales::open_manager_account(device_root, account).map_err(text)?;
+        let gst = GstBillDatabase::open_scoped(device_root, account).map_err(text)?;
+        let outbox = Outbox::open_scoped(device_root, account).map_err(text)?;
+        let projection = ProjectionStore::open_scoped(device_root, account, role).map_err(text)?;
+        let (mut authority, directory) = if rehearsal.is_some() {
+            let seed = alm_sync::shop_day::opening()?;
+            (seed.shop, seed.directory)
+        } else {
+            normal_seed()?
+        };
         let prefs_dir = device_root.join("preferences");
         std::fs::create_dir_all(&prefs_dir).map_err(text)?;
         let shop_path = device_root.join("shop.json");
@@ -161,9 +177,14 @@ impl Trial {
             alm_store::synthetic_read_model::Store::open(&shop_path, Role::Owner)
                 .map_err(refusal)?
         } else {
-            let records = authority
-                .archive_records(Role::Owner, &directory)
-                .map_err(refusal)?;
+            let records = alm_core::synthetic_read_model::Records {
+                reorder_default: alm_core::projection::book::BookSettings::default()
+                    .reorder_default,
+                products: Vec::new(),
+                customers: Vec::new(),
+                sales: Vec::new(),
+                receipts: Vec::new(),
+            };
             alm_store::synthetic_read_model::Store::create(&shop_path, Role::Owner, records)
                 .map_err(refusal)?
         };
@@ -173,24 +194,30 @@ impl Trial {
         if let Some(parent) = journal.parent() {
             std::fs::create_dir_all(parent).map_err(text)?;
         }
-        let authority =
+        let mut authority =
             LocalAuthority::open(&journal, authority, directory.clone()).map_err(refusal)?;
+        let rest_config = if rehearsal.is_some() {
+            authority = authority.with_clock(alm_sync::shop_day::clock);
+            None
+        } else {
+            crate::dev_authority::startup_config(device_root)?
+        };
         let mut trial = Self {
             drafts,
             directory,
             today,
-            utc_offset_minutes: 0,
+            utc_offset_minutes: if rehearsal.is_some() { 330 } else { 0 },
             authority,
-            account: ACCOUNT.to_owned(),
+            account: account.to_owned(),
             outbox,
             projection,
             posted: crate::device::Posted::empty()?,
             reviewed: None,
             current: None,
-            owner: true,
+            owner: role == Role::Owner,
             revoked: false,
             rest: None,
-            rest_config: crate::dev_authority::startup_config(device_root)?,
+            rest_config,
             session: None,
             credentials: Box::new(crate::credentials::MemoryStore::default()),
             saved_refresh: None,
@@ -218,6 +245,8 @@ impl Trial {
             prefs: alm_store::preferences::Preferences::load(&prefs_dir),
             shop,
             device_root: device_root.to_path_buf(),
+            backup_session_generation: 0,
+            rehearsal,
             device_id: crate::dev_authority::device_id(device_root)?,
             restored: None,
             print_view: None,
@@ -266,7 +295,20 @@ impl Trial {
 
     /// Switches the reviewing role and opens that role's projection.
     pub(crate) fn set_owner(&mut self, owner: bool) -> Result<(), String> {
-        self.owner = owner;
+        if self.owner != owner {
+            self.backup_session_generation = self.backup_session_generation.wrapping_add(1);
+            if self.rehearsal.is_some() {
+                let (account, role) = if owner {
+                    (crate::shop_day::OWNER, Role::Owner)
+                } else {
+                    (crate::shop_day::MANAGER, Role::Manager)
+                };
+                return self.switch_account_as(account, role);
+            }
+            self.owner = owner;
+            self.reset_screen_state();
+            self.posted = crate::device::Posted::empty()?;
+        }
         self.refresh()
     }
 
@@ -282,4 +324,32 @@ impl Trial {
             Role::Manager => Err(crate::refusals::OWNER_ONLY.into()),
         }
     }
+}
+
+fn normal_seed() -> Result<
+    (
+        alm_core::confirmation::ConfirmationFixture,
+        BillingDirectory,
+    ),
+    String,
+> {
+    let mut authority = demo_fixture::fixture().map_err(refusal)?;
+    demo_fixture::seed_purchasing(&mut authority).map_err(refusal)?;
+    let draft = GstBillDraft {
+        customer: "Synthetic GST Buyer",
+        cust_addr: "12 Synthetic Lane, Kanpur",
+        transporter: "Synthetic Roadways",
+        lines: &GST_LINES,
+        ..authority
+            .new_gst_bill_draft(
+                Role::Owner,
+                TRIAL_BILL,
+                BillDate::new(2025, 4, 2).map_err(refusal)?,
+            )
+            .map_err(refusal)?
+    };
+    authority
+        .save_gst_bill(Role::Owner, &draft, &mut |_| {})
+        .map_err(refusal)?;
+    Ok((authority, demo_fixture::directory()))
 }

@@ -384,7 +384,26 @@ pub fn sell_crate(
     authority
         .load_crate_template(role, terms.template, terms.quantity, &mut draft)
         .map_err(|_| ConfirmationError::InvalidDraft)?;
+    let id = terms.draft;
+    let prior_draft = authority.drafts.get(&id).cloned();
+    let prior_approval = authority.checkout_approvals.get(&id).cloned();
+    let prior_revision = authority.draft_revision;
     authority.register_draft(draft)?;
-    let review = authority.review_checkout(role, terms.draft, &[], terms.paid)?;
-    Ok(authority.confirm(role, RequestId::for_draft(terms.draft), &review)?)
+    let result = authority
+        .review_checkout(role, id, &[], terms.paid)
+        .and_then(|review| authority.confirm(role, RequestId::for_draft(id), &review));
+    if result.is_err() {
+        authority.draft_revision = prior_revision;
+        if let Some(prior) = prior_draft {
+            authority.drafts.insert(id, prior);
+        } else {
+            authority.drafts.remove(&id);
+        }
+        if let Some(prior) = prior_approval {
+            authority.checkout_approvals.insert(id, prior);
+        } else {
+            authority.checkout_approvals.remove(&id);
+        }
+    }
+    result.map_err(Into::into)
 }

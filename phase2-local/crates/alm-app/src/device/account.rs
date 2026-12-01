@@ -1,5 +1,6 @@
 //! Account switching, the freshness line with unresolved intents, and their commands.
 use crate::ipc::State;
+use alm_core::Role;
 use alm_core::projection::as_of_text;
 use alm_store::{Outbox, ProjectionStore, StoredProjection};
 use alm_sync::Outcome;
@@ -10,6 +11,10 @@ impl Trial {
     /// Switches the synthetic account: the previous account's drafts, GST bills, outbox and
     /// projection are closed and every in-memory screen state is cleared.
     pub(crate) fn switch_account(&mut self, account: &str) -> Result<(), String> {
+        self.switch_account_as(account, self.role())
+    }
+
+    pub(crate) fn switch_account_as(&mut self, account: &str, role: Role) -> Result<(), String> {
         use alm_store::SqliteSales as _;
         let drafts =
             alm_core::LocalSales::open_manager_account(&self.device_root, account).map_err(text)?;
@@ -17,13 +22,33 @@ impl Trial {
             alm_store::GstBillDatabase::open_scoped(&self.device_root, account).map_err(text)?;
         let outbox = Outbox::open_scoped(&self.device_root, account).map_err(text)?;
         let projection =
-            ProjectionStore::open_scoped(&self.device_root, account, self.role()).map_err(text)?;
+            ProjectionStore::open_scoped(&self.device_root, account, role).map_err(text)?;
+        let posted = super::Posted::empty()?;
         self.drafts = drafts;
         self.gst_db = gst;
         self.outbox = outbox;
         self.projection = projection;
         self.account = account.to_owned();
+        self.backup_session_generation = self.backup_session_generation.wrapping_add(1);
+        self.owner = role == Role::Owner;
         self.revoked = false;
+        self.reset_screen_state();
+        self.directory = if self.rehearsal.is_some() {
+            self.authority.directory().clone()
+        } else {
+            alm_core::confirmation::demo_fixture::directory()
+        };
+        if self.rest_config.is_some() {
+            self.directory.customers.clear();
+        }
+        self.posted = posted;
+        self.message = format!("Switched to account {account}.");
+        self.reconnect()?;
+        self.migrate_gst_tables()
+    }
+
+    /// Transient data belongs to the session and role that opened the screen.
+    pub(crate) fn reset_screen_state(&mut self) {
         self.current = None;
         self.reviewed = None;
         self.posting.invalidate();
@@ -35,9 +60,16 @@ impl Trial {
         self.restored = None;
         self.print_view = None;
         self.legacy = None;
-        self.message = format!("Switched to account {account}.");
-        self.reconnect()?;
-        self.migrate_gst_tables()
+        self.stock = Default::default();
+        self.order = Default::default();
+        self.products = Default::default();
+        self.crate_form = None;
+        self.receiving = None;
+        self.rates = Default::default();
+        self.reports = Default::default();
+        self.godown_query.clear();
+        self.dash_period = alm_core::confirmation::DashboardPeriod::Month;
+        self.gst_view = crate::trial::TRIAL_BILL;
     }
 
     /// The "as of" line for projected screens and any unresolved intents, with their actions.
@@ -97,15 +129,28 @@ pub fn outbox_retry(state: State<'_, AppState>, q: String) -> Result<String, Str
 pub fn account_switch(state: State<'_, AppState>, q: String) -> Result<String, String> {
     // Allowed after a revocation too: it is how the device leaves the revoked account.
     let mut trial = state.lock()?;
-    if trial.rest_config.is_some() {
-        return Err("Sign out to switch accounts.".into());
-    }
-    trial.switch_account(&q)?;
+    trial.switch_simulation_account(&q)?;
     trial.render("review")
 }
 
 impl Trial {
+    pub(crate) fn switch_simulation_account(&mut self, account: &str) -> Result<(), String> {
+        if self.rehearsal.is_some() {
+            return Err("Use the rehearsal role controls.".into());
+        }
+        if self.rest_config.is_some() || self.session.is_some() {
+            return Err("Sign out to switch accounts.".into());
+        }
+        if !crate::trial::ACCOUNTS.contains(&account) {
+            return Err("Unknown simulation account.".into());
+        }
+        self.switch_account(account)
+    }
+
     pub(crate) fn account_pills(&self) -> String {
+        if self.rehearsal.is_some() {
+            return "<p>Offline shop-day rehearsal. Synthetic data only.</p>".into();
+        }
         if let Some(session) = &self.session {
             return format!(
                 r#"<div class="row no-print" style="gap:6px;margin:8px 0"><span class="help">Signed in as <b>{}</b></span><button class="pill" data-action="rest_logout">Sign out / switch account</button></div>"#,

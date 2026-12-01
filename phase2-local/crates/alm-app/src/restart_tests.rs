@@ -148,16 +148,19 @@ fn write_everything(trial: &mut Trial) -> ProductId {
         },
     )
     .unwrap();
-    let on_hand = trial
+    let count = trial
         .posted
         .open_physical_count(Role::Owner, ProductId::new(2))
-        .unwrap()
-        .on_hand;
+        .unwrap();
+    let (on_hand, on_hand_pieces, pack) = (count.on_hand, count.on_hand_pieces, count.pack);
     trial
         .stock_count(&crate::stock::Count {
             product: "2".into(),
             on_hand: on_hand.to_string(),
+            on_hand_pieces: on_hand_pieces.to_string(),
+            pack: pack.to_string(),
             counted: (on_hand - 3).to_string(),
+            loose: "0".into(),
             fridge: "2".into(),
             reason: "damage".into(),
             note: "dropped".into(),
@@ -298,7 +301,10 @@ fn stale_counts_and_receipts_are_refused_without_effects() {
         .stock_count(&crate::stock::Count {
             product: "2".into(),
             on_hand: "1".into(),
+            on_hand_pieces: "1".into(),
+            pack: "1".into(),
             counted: "0".into(),
+            loose: "0".into(),
             fridge: String::new(),
             reason: "count".into(),
             note: String::new(),
@@ -835,16 +841,19 @@ fn the_activity_log_is_recorded_by_the_authority_with_device_and_account() {
             mode: crate::receipts::Mode::Online,
         })
         .unwrap();
-    let on_hand = trial
+    let count = trial
         .posted
         .open_physical_count(Role::Owner, ProductId::new(2))
-        .unwrap()
-        .on_hand;
+        .unwrap();
+    let (on_hand, on_hand_pieces, pack) = (count.on_hand, count.on_hand_pieces, count.pack);
     trial
         .stock_count(&crate::stock::Count {
             product: "2".into(),
             on_hand: on_hand.to_string(),
+            on_hand_pieces: on_hand_pieces.to_string(),
+            pack: pack.to_string(),
             counted: "1234".into(),
+            loose: "0".into(),
             fridge: String::new(),
             reason: "count".into(),
             note: String::new(),

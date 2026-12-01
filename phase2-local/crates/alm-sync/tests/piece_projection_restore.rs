@@ -13,6 +13,7 @@ use alm_sync::{LocalAuthority, Outcome, RequestId, SalesAuthority};
 use differential::script::{Bill, CUSTOMER, For, LIME, mixed_sale};
 
 #[test]
+#[ignore = "requires local ALM_PG_URL"]
 fn postgres_owner_book_restores_loose_piece_allocation() {
     let mut shop = fixture().unwrap();
     seed_purchasing(&mut shop).unwrap();

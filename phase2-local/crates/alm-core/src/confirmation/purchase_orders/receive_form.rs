@@ -51,9 +51,11 @@ impl ConfirmationFixture {
         id: PurchaseOrderId,
         today: BillDate,
     ) -> Result<ReceiveForm, ReceiveFormError> {
+        crate::permissions::require(role, crate::permissions::Capability::Purchases)
+            .map_err(|_| ReceiveFormError::AccessDenied)?;
         let order = self
-            .purchase_orders(role)
-            .map_err(|_| ReceiveFormError::AccessDenied)?
+            .purchases
+            .orders
             .get(id.0)
             .ok_or(ReceiveFormError::OrderNotFound)?;
         let rows = order
@@ -66,9 +68,13 @@ impl ConfirmationFixture {
                     ordered: line.line.ordered,
                     received: line.received,
                     remaining,
-                    rate: line.line.rate,
+                    rate: if role == Role::Owner {
+                        line.line.rate
+                    } else {
+                        Money::from_minor_units(0)
+                    },
                     receive_now: remaining,
-                    rate_editable: remaining > 0,
+                    rate_editable: remaining > 0 && role == Role::Owner,
                     quantity_editable: remaining > 0,
                 }
             })

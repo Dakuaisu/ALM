@@ -106,12 +106,10 @@ impl BillingDirectory {
         &'a self,
         authority: &'a ConfirmationFixture,
     ) -> impl Iterator<Item = (ProductId, &'a str)> + 'a {
-        self.products.iter().filter_map(|record| {
-            authority
-                .catalog
-                .item_name(record.id)
-                .map(|name| (record.id, name))
-        })
+        authority
+            .catalog
+            .product_ids()
+            .filter_map(|id| authority.catalog.item_name(id).map(|name| (id, name)))
     }
 
     /// Adds a customer or changes a customer's mobile and address (DEC-034: the Owner and a
@@ -209,6 +207,7 @@ impl BillingDirectory {
         choice: &str,
     ) -> Result<(), OwnerBillingError> {
         let customer = self.customer(authority, choice)?;
+        fields.customer_id.clone_from(&customer.id);
         fields.customer = customer.name.to_owned();
         fields.gstin = String::new();
         fields.cust_addr = customer.address();
@@ -262,14 +261,27 @@ impl BillingDirectory {
         id: ProductId,
         qty: NonZeroU32,
     ) -> Result<DraftLine, ProvisionalPreviewError> {
-        self.product(authority, id)
+        authority
+            .catalog
+            .sell_rate(id)
             .ok_or(ProvisionalPreviewError::UnknownProduct(id))?;
         Ok(DraftLine::new(id, qty))
     }
 
-    fn product(&self, authority: &ConfirmationFixture, id: ProductId) -> Option<&DirectoryProduct> {
-        authority.catalog.item_name(id)?;
-        self.products.iter().find(|record| record.id == id)
+    pub(in crate::confirmation) fn provisional_terms<'a>(
+        &self,
+        authority: &'a ConfirmationFixture,
+        id: ProductId,
+    ) -> Option<(&'a str, Money, u32)> {
+        let name = authority.catalog.item_name(id)?;
+        if let Some(record) = self.products.iter().find(|record| record.id == id) {
+            return Some((name, record.provisional_rate, record.gst_basis_points));
+        }
+        Some((
+            name,
+            authority.catalog.sell_rate(id)?,
+            crate::confirmation::gst_defaults::defaults(name).0,
+        ))
     }
 
     pub fn preview(
@@ -278,12 +290,8 @@ impl BillingDirectory {
         draft: &ProvisionalDraft,
     ) -> Result<ProvisionalBillPreview, ProvisionalPreviewError> {
         provisional_preview::with_catalog(draft, |id| {
-            let record = self.product(authority, id)?;
-            Some((
-                record.name.to_owned(),
-                record.provisional_rate,
-                record.gst_basis_points,
-            ))
+            let (name, rate, gst) = self.provisional_terms(authority, id)?;
+            Some((name.to_owned(), rate, gst))
         })
     }
 

@@ -97,6 +97,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
         | Intent::SaveGodown { .. }
         | Intent::CountStock { .. }
         | Intent::SaveGstBill { .. }
+        | Intent::SaveReviewedGstBill { .. }
         | Intent::CancelGstBill { .. }
         | Intent::DeleteGstBill { .. }
         | Intent::ImportGstBill { .. } => books::apply(state, intent),

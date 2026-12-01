@@ -81,6 +81,9 @@ fn billing_fixture() -> ConfirmationFixture {
             PhysicalCountInput {
                 product: PRODUCT,
                 counted: "7",
+                loose: None,
+                on_hand_pieces: None,
+                pack: None,
                 fridge: Some("11"),
                 date: date(12),
                 reason: None,

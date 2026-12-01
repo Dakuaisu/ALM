@@ -17,6 +17,10 @@ pub(super) const DEFAULT_REVERSE_CHARGE: &str = "No";
 /// `gstInvoiceHTML` compares the place of supply with the seller's Uttar Pradesh code.
 const SELLER_STATE_CODE: &str = "09";
 
+pub(super) const fn unversioned(version: &u64) -> bool {
+    *version == 0
+}
+
 fn or<'s>(value: &'s str, fallback: &'s str) -> &'s str {
     if value.is_empty() { fallback } else { value }
 }
@@ -134,6 +138,8 @@ impl GstBill {
             terms_delivery: draft.terms_delivery.to_owned(),
             dispatch: draft.dispatch.to_owned(),
             cancelled: false,
+            edit_version: 0,
+            legacy_jurisdiction: None,
             created: if draft.created == 0 {
                 draft.now
             } else {
@@ -145,6 +151,9 @@ impl GstBill {
 
     /// `posCode || custStateCode || "09"` compared with the seller code "09".
     pub fn jurisdiction(&self) -> GstJurisdiction {
+        if let Some(saved) = self.legacy_jurisdiction {
+            return saved;
+        }
         let supply = or(
             or(&self.pos_code, &self.cust_state_code),
             DEFAULT_STATE_CODE,
@@ -260,16 +269,18 @@ pub(super) struct ArchivedBill {
     dispatch: String,
     /// First-version archives stored an explicit flag; the place of supply now decides.
     #[serde(default, rename = "jurisdiction")]
-    _legacy_jurisdiction: Option<GstJurisdiction>,
+    legacy_jurisdiction: Option<GstJurisdiction>,
     cancelled: bool,
     #[serde(default)]
     created: u64,
+    #[serde(default)]
+    edit_version: u64,
     lines: Vec<GstBillLine>,
 }
 
 impl From<ArchivedBill> for GstBill {
     fn from(bill: ArchivedBill) -> Self {
-        let header = Header::new(
+        let mut header = Header::new(
             &bill.cust_state,
             &bill.cust_state_code,
             &bill.pos_state,
@@ -277,6 +288,16 @@ impl From<ArchivedBill> for GstBill {
             &bill.pay_mode,
             &bill.reverse_charge,
         );
+        let legacy_jurisdiction = bill
+            .legacy_jurisdiction
+            .filter(|_| bill.pos_code.is_empty() && bill.cust_state_code.is_empty());
+        if legacy_jurisdiction.is_some() {
+            // The archive records how this invoice was taxed, not its destination state.
+            header.cust_state = bill.cust_state;
+            header.cust_state_code.clear();
+            header.pos_state = bill.pos_state;
+            header.pos_code.clear();
+        }
         Self {
             id: bill.id,
             number: bill.number,
@@ -302,6 +323,8 @@ impl From<ArchivedBill> for GstBill {
             dispatch: bill.dispatch,
             cancelled: bill.cancelled,
             created: bill.created,
+            edit_version: bill.edit_version,
+            legacy_jurisdiction,
             lines: bill.lines,
         }
     }

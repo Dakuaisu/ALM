@@ -113,9 +113,22 @@ impl ConfirmationFixture {
         let date = draft.date.ok_or(GstBillError::MissingDate)?;
         super::validate_references(draft.gstin, draft.eway_number)?;
         self.check_gst_writable(draft.id)?;
-        GstBill::from_draft(draft, date, |item| {
+        let mut bill = GstBill::from_draft(draft, date, |item| {
             self.catalog.product_id_by_exact_name(item)
-        })
+        })?;
+        if draft.cust_state_code.is_empty()
+            && draft.pos_code.is_empty()
+            && let Some(previous) = self.gst_bills.get(&draft.id)
+            && previous.legacy_jurisdiction.is_some()
+        {
+            bill.legacy_jurisdiction = previous.legacy_jurisdiction;
+            bill.cust_state.clone_from(&previous.cust_state);
+            bill.cust_state_code.clear();
+            bill.pos_state.clone_from(&previous.pos_state);
+            bill.pos_code.clear();
+        }
+        bill.validate_saved()?;
+        Ok(bill)
     }
 
     fn check_gst_writable(&self, id: GstBillId) -> Result<(), GstBillError> {

@@ -184,13 +184,29 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
             reason,
             note,
             on_hand,
-        } => format!(
-            "count product={product} counted={counted} fridge={} date={date} reason={} note={} onhand={on_hand}",
-            opt(*fridge, |f| f.to_string()),
-            opt(reason.as_deref(), escape),
-            opt(note.as_deref(), escape)
-        ),
+            loose,
+            on_hand_pieces,
+            pack,
+        } => {
+            let mut line = format!(
+                "count product={product} counted={counted} fridge={} date={date} reason={} note={} onhand={on_hand}",
+                opt(*fridge, |f| f.to_string()),
+                opt(reason.as_deref(), escape),
+                opt(note.as_deref(), escape)
+            );
+            for (key, value) in [("loose", loose), ("pieces", on_hand_pieces), ("pack", pack)] {
+                if let Some(value) = value {
+                    line.push_str(&format!(" {key}={value}"));
+                }
+            }
+            line
+        }
         Intent::SaveGstBill { bill } => format!("gst bill={}", escape(bill)),
+        Intent::SaveReviewedGstBill { bill, previous } => format!(
+            "gst-reviewed bill={} previous={}",
+            escape(bill),
+            previous.map_or_else(|| NONE.into(), |version| version.to_string())
+        ),
         Intent::CancelGstBill { id } => format!("gstcancel id={id}"),
         Intent::DeleteGstBill { id } => format!("gstdel id={id}"),
         Intent::ImportGstBill { bill, deleted } => format!(

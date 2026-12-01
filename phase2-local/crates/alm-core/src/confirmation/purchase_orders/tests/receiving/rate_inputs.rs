@@ -66,7 +66,11 @@ fn l08_06_raw_receipt_rates_on_independent_partial_po_clones() {
         receive_one(&mut manager, Role::Manager, zero_rate),
         receive_one(&mut owner, OWNER, zero_rate)
     );
-    assert_eq!(manager, owner);
+    owner.purchases.orders[0].items[0].receipts[1].rate = money(1300);
+    assert_eq!(
+        manager, owner,
+        "the quantity-only receipt freezes the existing order rate"
+    );
     let mut denied = base.clone();
     assert_eq!(
         receive_one(&mut denied, Role::Manager, Money::from_minor_units(1)),

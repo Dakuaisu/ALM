@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::ipc::State;
-use alm_core::confirmation::{GstBillDraft, GstBillError, GstBillId, GstBillNumber, GstLineFields};
+use alm_core::confirmation::{GstBillError, GstBillId, GstBillNumber, GstLineFields};
 
 use crate::{AppState, Trial, ipc::IpcId, refusal, with};
 
@@ -40,6 +40,12 @@ impl Trial {
     /// Copies the submitted text into the open form; core reads it on save.
     fn gst_apply(&mut self, mut terms: HashMap<String, String>) -> Result<String, String> {
         let form = self.gst_form.as_mut().ok_or("No GST invoice is open.")?;
+        if terms
+            .get("customer")
+            .is_some_and(|customer| customer.trim() != form.customer.trim())
+        {
+            form.customer_id.clear();
+        }
         for (field, key) in [
             (&mut form.customer, "customer"),
             (&mut form.gstin, "gstin"),
@@ -105,16 +111,11 @@ impl Trial {
                     .gst_bill_draft(role, form, &lines, now)
                     .map_err(warn)?;
                 let id = draft.id;
-                let saved = self
-                    .posted
-                    .gst_bill_ledger(role)
-                    .map_err(warn)?
-                    .bills
-                    .iter()
-                    .find(|bill| bill.id == id)
-                    .map(|bill| bill.number);
-                let number = match saved {
-                    Some(number) => number,
+                let previous = form.reviewed_version;
+                // Validate printable totals before reserving a number or queueing a new bill.
+                let mut record = self.posted.gst_bill_record(role, &draft).map_err(warn)?;
+                record.number = match previous {
+                    Some(_) => form.number,
                     // The authority numbers a new bill, as the hosted function will.
                     None => GstBillNumber(crate::dev_authority::allocate_gst(
                         &mut self.rest,
@@ -122,14 +123,8 @@ impl Trial {
                         id.0,
                     )?),
                 };
-                let draft = GstBillDraft { number, ..draft };
-                let record = self
-                    .posted
-                    .gst_bill_record(role, &draft)
-                    .map_err(warn)?
-                    .to_record_text()
-                    .map_err(refusal)?;
-                self.send(&alm_sync::Intent::SaveGstBill { bill: record })?;
+                let bill = record.to_record_text().map_err(refusal)?;
+                self.send(&alm_sync::Intent::SaveReviewedGstBill { bill, previous })?;
                 let mut text = String::new();
                 self.posted
                     .emit_gst_bill(role, id, &mut |invoice| text = invoice.invoice_number())
@@ -155,6 +150,19 @@ impl Trial {
 }
 
 impl Trial {
+    pub(crate) fn gst_new_form(&mut self) -> Result<(), String> {
+        let role = self.require_owner()?;
+        let mut form = self
+            .posted
+            .new_gst_bill_fields(role, self.today()?)
+            .map_err(warn)?;
+        // Independent devices need distinct drafts even before they have seen one another's
+        // saves. Use a high, positive ID; the authority separately issues the invoice number.
+        form.id = GstBillId((crate::dev_authority::random_u64() & ((1 << 62) - 1)) | (1 << 62));
+        self.gst_form = Some(form);
+        Ok(())
+    }
+
     pub(crate) fn gst_cancel_bill(&mut self, id: GstBillId) -> Result<(), String> {
         self.require_owner()?;
         self.send(&alm_sync::Intent::CancelGstBill { id: id.0 })
@@ -178,17 +186,7 @@ fn now() -> u64 {
 
 #[tauri::command(async)]
 pub fn gst_new(state: State<'_, AppState>) -> Result<String, String> {
-    with(&state, "gstsales", |trial| {
-        let role = trial.require_owner()?;
-        let today = trial.today()?;
-        trial.gst_form = Some(
-            trial
-                .posted
-                .new_gst_bill_fields(role, today)
-                .map_err(warn)?,
-        );
-        Ok(())
-    })
+    with(&state, "gstsales", Trial::gst_new_form)
 }
 
 #[tauri::command(async)]

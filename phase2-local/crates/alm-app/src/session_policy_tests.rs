@@ -88,16 +88,7 @@ fn public_recovery_commands_are_explicitly_limited() {
         .map(|name| name.rsplit("::").next().unwrap())
         .filter(|name| classify(name) == Some(Access::Public))
         .collect();
-    assert_eq!(
-        public,
-        [
-            "start",
-            "screen",
-            "settings_rest_off_signed_out",
-            "rest_login",
-            "rest_logout"
-        ]
-    );
+    assert_eq!(public, ["start", "screen", "rest_login", "rest_logout"]);
 }
 
 #[test]
@@ -172,20 +163,33 @@ fn every_registered_command_uses_the_guarded_state() {
 }
 
 #[test]
-fn signed_out_user_can_return_to_the_local_simulation() {
+fn authority_settings_require_owner_sign_in() {
     use crate::{dev_authority, ipc::State};
     use std::sync::Mutex;
     let root = Root::new("policy-simulation-recovery");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
-    trial.rest_config = Some(RestConfig {
-        url: String::new(),
-        auth: String::new(),
-        apikey: String::new(),
-    });
+    trial
+        .settings_rest(&dev_authority::RestForm::new(
+            "http://127.0.0.1:9",
+            "http://localhost:9",
+            "synthetic",
+        ))
+        .unwrap();
+    let config = std::fs::read(root.0.join("rest-authority.txt")).unwrap();
+    assert!(
+        !trial
+            .render("settings")
+            .unwrap()
+            .contains("Use the built-in simulation")
+    );
     let state = Mutex::new(trial);
-    let command = State::for_test(&state, "settings_rest_off_signed_out").unwrap();
-    assert!(dev_authority::settings_rest_off_signed_out(command).is_ok());
-    assert!(state.lock().unwrap().rest_config.is_none());
+    let command = State::for_test(&state, "settings_rest_off").unwrap();
+    assert!(dev_authority::settings_rest_off(command).is_err());
+    assert!(state.lock().unwrap().signed_out());
+    assert_eq!(
+        std::fs::read(root.0.join("rest-authority.txt")).unwrap(),
+        config
+    );
 }
 
 #[test]
@@ -211,6 +215,14 @@ fn local_manager_can_search_and_switch_role_and_account() {
         )
         .is_ok()
     );
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .switch_simulation_account("unused-local-account")
+            .is_err()
+    );
+    assert_eq!(state.lock().unwrap().account, "trial-b");
 }
 
 #[test]

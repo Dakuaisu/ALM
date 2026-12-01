@@ -72,6 +72,8 @@ pub(super) fn read_bill(row: &Row<'_>) -> Result<GstBill, DraftStorageError> {
             _ => return Err(DraftStorageError::InvalidOutput),
         },
         created: decimal(row, 23)?,
+        edit_version: 0,
+        legacy_jurisdiction: None,
         lines: Vec::new(),
     })
 }

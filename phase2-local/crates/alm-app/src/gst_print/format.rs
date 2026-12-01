@@ -97,7 +97,7 @@ fn words(mut n: u64) -> String {
     let thousand = n / 1000;
     n %= 1000;
     if crore > 0 {
-        text += &format!("{} Crore ", three(crore));
+        text += &format!("{} Crore ", words(crore));
     }
     if lakh > 0 {
         text += &format!("{} Lakh ", two(lakh));
@@ -140,5 +140,24 @@ mod tests {
             "INR One Lakh Twenty Five Thousand Two Hundred Fifty and Fifty paise Only"
         );
         assert_eq!(esc("<a & \"b\">"), "&lt;a &amp; &quot;b&quot;&gt;");
+    }
+
+    #[test]
+    fn invoice_totals_in_words_cover_the_money_type() {
+        for (crore, expected) in [
+            (999, "Nine Hundred Ninety Nine"),
+            (1_000, "One Thousand"),
+            (1_999, "One Thousand Nine Hundred Ninety Nine"),
+            (2_000, "Two Thousand"),
+        ] {
+            assert_eq!(
+                rupees_words(Money::from_minor_units(crore * 1_000_000_000)),
+                format!("INR {expected} Crore Only")
+            );
+        }
+        assert_eq!(
+            rupees_words(Money::from_minor_units(i64::MAX)),
+            "INR Nine Hundred Twenty Two Crore Thirty Three Lakh Seventy Two Thousand Thirty Six Crore Eighty Five Lakh Forty Seven Thousand Seven Hundred Fifty Eight and Seven paise Only"
+        );
     }
 }

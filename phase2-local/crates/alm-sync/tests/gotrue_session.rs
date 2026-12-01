@@ -20,7 +20,9 @@ use alm_sync::{
 use serde_json::{Value, json};
 
 fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    let value = std::env::var(name).ok().filter(|v| !v.is_empty());
+    assert!(value.is_some(), "missing {name} for the local GoTrue suite");
+    value
 }
 
 struct Stack {
@@ -131,6 +133,7 @@ fn request(tag: &str) -> RequestId {
 }
 
 #[test]
+#[ignore = "requires disposable GoTrue, PostgREST and Postgres"]
 fn owner_and_manager_sign_in_refresh_expire_and_sign_out_with_roles_from_app_metadata() {
     let Some(stack) = stack() else {
         return;
@@ -254,6 +257,7 @@ fn owner_and_manager_sign_in_refresh_expire_and_sign_out_with_roles_from_app_met
 /// A session resumes from its refresh token alone (what a device keeps in the platform
 /// credential store); signing out revokes it, so resuming with it afterwards is refused.
 #[test]
+#[ignore = "requires disposable GoTrue, PostgREST and Postgres"]
 fn a_session_resumes_from_its_refresh_token_until_it_is_signed_out() {
     let Some(stack) = stack() else {
         return;

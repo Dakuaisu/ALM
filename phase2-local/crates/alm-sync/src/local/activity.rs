@@ -131,15 +131,14 @@ fn entry(
         }
         (
             Intent::CountStock {
-                product,
-                counted,
-                on_hand,
-                reason,
-                ..
+                product, reason, ..
             },
             _,
         ) => {
-            if counted == on_hand {
+            let id = alm_core::ProductId::new(*product);
+            let from = before.fixture.product_stock_pieces(id)?;
+            let to = after.fixture.product_stock_quantity(Role::Owner, id)?;
+            if from == to.pieces {
                 return None;
             }
             let after = book(after)?;
@@ -151,18 +150,25 @@ fn entry(
                 .as_ref()?
                 .item
                 .clone();
-            let moved = format!(
-                "{} → {}",
-                indian_number(i64::from(*on_hand)),
-                indian_number(i64::from(*counted))
-            );
+            let describe = |pieces| {
+                let pack = to.pack.get();
+                let whole = indian_number(i64::from(pieces / pack));
+                match pieces % pack {
+                    0 => whole,
+                    loose => format!("{whole} + {}pc", indian_number(i64::from(loose))),
+                }
+            };
+            let moved = format!("{} → {}", describe(from), describe(to.pieces));
             let detail = match reason {
                 Some(code) => format!("{moved} ({})", reason_label(code)),
                 None => moved,
             };
             ("adjust", item, None, detail)
         }
-        (Intent::SaveGstBill { bill: text }, _) => {
+        (
+            Intent::SaveGstBill { bill: text } | Intent::SaveReviewedGstBill { bill: text, .. },
+            _,
+        ) => {
             let id = alm_core::confirmation::GstBill::from_record_text(text)
                 .ok()?
                 .id

@@ -76,6 +76,8 @@ const VARIANTS: &[&str] = &[
     "MissingSaleDate",
     "InvalidCount",
     "InvalidFridgeCount",
+    "MissingLoosePieces",
+    "InvalidLoosePieces",
     "EmptyCart",
     "QuantityOutOfRange",
     "AmountOverflow",
@@ -119,6 +121,37 @@ fn assert_clean(message: &str, from: &str) {
             .windows(2)
             .any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase());
         assert!(!camel, "{from}: type-like word {word} in {message:?}");
+    }
+}
+
+#[test]
+fn physical_count_refusals_use_the_same_words_for_core_and_authority_errors() {
+    use alm_core::confirmation::PhysicalCountError;
+
+    for (error, expected) in [
+        (
+            PhysicalCountError::MissingLoosePieces,
+            "Enter loose pieces (0 if none).",
+        ),
+        (
+            PhysicalCountError::InvalidLoosePieces,
+            "Loose pieces must be a whole number.",
+        ),
+    ] {
+        assert_eq!(user_message(&format!("{error:?}")), expected);
+    }
+    for (reason, expected) in [
+        (
+            "invalid_terms: Enter loose pieces (0 if none).",
+            "Enter loose pieces (0 if none).",
+        ),
+        (
+            "invalid_terms: Loose pieces must be a whole number.",
+            "Loose pieces must be a whole number.",
+        ),
+    ] {
+        let rejected = AuthorityError::Rejected(reason.into());
+        assert_eq!(crate::device::refused(&rejected), expected);
     }
 }
 

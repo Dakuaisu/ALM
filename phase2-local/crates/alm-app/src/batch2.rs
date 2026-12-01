@@ -293,6 +293,9 @@ fn quote_plan_po_partial_receipts_crate_dispatch_and_count_reconcile() {
             PhysicalCountInput {
                 product: SODA,
                 counted: "2",
+                loose: Some("0"),
+                on_hand_pieces: None,
+                pack: None,
                 fridge: None,
                 date: may(5),
                 reason: Some(StockCountReason::CountCorrection),
