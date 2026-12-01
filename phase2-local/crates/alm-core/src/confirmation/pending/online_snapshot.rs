@@ -1,19 +1,14 @@
-use std::collections::BTreeMap;
-
-use super::{InvalidStoredText, Review, decode_undated};
-use crate::confirmation::{ReceiptMode, payment, posting};
+use super::{InvalidStoredText, ProposedPayment, Review, decode_undated};
+use crate::confirmation::{ReceiptMode, posting};
 
 pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
     let invalid = || InvalidStoredText;
     let dated = snapshot.strip_prefix("6|").ok_or_else(invalid)?;
-    let (_, payload) = dated.split_once('|').ok_or_else(invalid)?;
-    if !payload.starts_with("3|") {
+    let mut review = decode_dated(dated)?;
+    if !matches!(review.payment, ProposedPayment::Named(_)) {
         return Err(invalid());
     }
-    let mut review = decode_dated(dated)?;
     posting::validate_bill(&review.draft).map_err(|_| invalid())?;
-    let total = review.amounts().map_err(|_| invalid())?.total.minor_units();
-    payment::stage(&review, total, &BTreeMap::new()).map_err(|_| invalid())?;
     review.payment_mode = ReceiptMode::Online;
     Ok(review)
 }

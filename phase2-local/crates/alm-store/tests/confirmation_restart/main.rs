@@ -68,6 +68,80 @@ const PENDING: &str = "owner.pending";
 const DATABASE: &str = "synthetic-drafts.sqlite3";
 
 #[test]
+fn scoped_crate_approvals_survive_reopen_and_retry() {
+    use alm_core::confirmation::ProductTerms;
+    use alm_core::{CrateComponent, CrateRow, DraftCustomerId, SaleUnit};
+    let scratch = Scratch::new();
+    let database = scratch.0.join(DATABASE);
+    let mut client = open_sales(&database);
+    let product = ProductId::new(1);
+    let rate = Money::from_minor_units(125);
+    let mut shop = ConfirmationFixture::new(product, 10, rate).unwrap();
+    shop.set_checkout_product(
+        product,
+        ProductTerms {
+            pack: NonZeroU32::MIN,
+            case_price: rate,
+            piece_price: rate,
+        },
+    )
+    .unwrap();
+    let ids = [
+        DraftId::scoped("owner:dev-a", 1).unwrap(),
+        DraftId::scoped("owner:dev-b", 1).unwrap(),
+    ];
+    let mut posted = Vec::new();
+    for (i, id) in ids.into_iter().enumerate() {
+        let mut draft = ProvisionalDraft::new(id, Vec::new())
+            .with_customer(DraftCustomer::Selected {
+                id: DraftCustomerId::new("test-buyer".into()),
+                name: "Synthetic buyer".into(),
+            })
+            .with_bill_date(test_bill_date());
+        draft.add_crate_row(
+            CrateRow::new(
+                NonZeroU32::MIN,
+                vec![CrateComponent::new(
+                    product,
+                    NonZeroU32::MIN,
+                    SaleUnit::Case,
+                )],
+            )
+            .with_price("Synthetic crate".into(), rate),
+        );
+        shop.register_draft(draft).unwrap();
+        let zero = Money::from_minor_units(0);
+        let review = if i == 0 {
+            shop.review_checkout(Role::Owner, id, &[], zero).unwrap()
+        } else {
+            shop.review_named(Role::Owner, id, zero).unwrap()
+        };
+        let request = RequestId::for_draft(id);
+        let receipt = client
+            .session(Role::Owner)
+            .confirm_pending(request, &review, |request, review| {
+                shop.confirm(Role::Owner, request, review).unwrap()
+            })
+            .unwrap();
+        posted.push((request, review, receipt));
+    }
+    drop(client);
+    let mut reopened = open_sales(&database);
+    for (expected_id, expected_review, original) in posted {
+        reopened
+            .session(Role::Owner)
+            .retry_pending(expected_id, |request, review| {
+                assert_eq!(request, expected_id);
+                assert_eq!(review, &expected_review);
+                assert_eq!(shop.confirm(Role::Owner, request, review), Ok(original));
+            })
+            .unwrap();
+    }
+    assert_eq!(shop.posted_count(), 2);
+    assert_eq!(shop.product_stock(product), Some(8));
+}
+
+#[test]
 fn explicit_retry_after_client_restart_returns_original_receipt() {
     // Given one authority and an explicit Owner approval of its current review.
     let scratch = Scratch::new();

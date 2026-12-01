@@ -157,7 +157,7 @@ fn legacy_cli_database_opens_and_round_trips_with_the_embedded_driver() {
         manager.reopen_draft(DraftId::new(44)).unwrap(),
         Some(typed.clone())
     );
-    assert_eq!(store.load_pending(987).unwrap().as_deref(), Some("6|2|a"));
+    assert_eq!(store.load_pending("987").unwrap().as_deref(), Some("6|2|a"));
     let replaced = typed.with_bill_date(Some(BillDate::new(2024, 3, 1).unwrap()));
     manager.save_draft(replaced.clone()).unwrap();
     assert_eq!(

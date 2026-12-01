@@ -106,12 +106,12 @@ impl DurableDraftStore for SqliteDraftStore {
         self.reopen_rows(id).map_err(DraftStoreFailure::new)
     }
 
-    fn save_pending(&mut self, request: u64, snapshot: &str) -> Result<(), DraftStoreFailure> {
+    fn save_pending(&mut self, request: &str, snapshot: &str) -> Result<(), DraftStoreFailure> {
         self.insert_pending(request, snapshot)
             .map_err(DraftStoreFailure::new)
     }
 
-    fn load_pending(&self, request: u64) -> Result<Option<String>, DraftStoreFailure> {
+    fn load_pending(&self, request: &str) -> Result<Option<String>, DraftStoreFailure> {
         self.select_pending(request).map_err(DraftStoreFailure::new)
     }
 }

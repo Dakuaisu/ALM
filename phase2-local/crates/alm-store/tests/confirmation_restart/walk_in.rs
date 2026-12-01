@@ -50,7 +50,10 @@ fn walk_in_cash_lost_reply_reopens_inertly_and_only_matching_retry_clears_entry(
     client.write_frame(&approved.encode());
     assert_eq!(client.sent(), approved);
     let store = alm_store::SqliteDraftStore::open(&db).unwrap();
-    let original_pending = store.load_pending(REQUEST.value()).unwrap().unwrap();
+    let original_pending = store
+        .load_pending(&REQUEST.value().to_string())
+        .unwrap()
+        .unwrap();
     assert_eq!(
         original_pending,
         "7|250|6|2024-02-29|2|81|1|0|125|1,,4C6F63616C202D204E65696768626F72|1,2"
@@ -98,7 +101,7 @@ fn walk_in_cash_lost_reply_reopens_inertly_and_only_matching_retry_clears_entry(
         );
     }
     assert_eq!(
-        store.load_pending(REQUEST.value()).unwrap(),
+        store.load_pending(&REQUEST.value().to_string()).unwrap(),
         Some(original_pending)
     );
 

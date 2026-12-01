@@ -64,7 +64,7 @@ impl SalesSession<'_> {
         let DraftStore::Durable(store) = &mut self.sales.drafts else {
             return Err(PendingError::DurableStoreRequired);
         };
-        store.save_pending(id.0.value(), &encode(review))?;
+        store.save_pending(&id.0.to_string(), &encode(review))?;
         Ok(send(id, review))
     }
 
@@ -84,7 +84,7 @@ impl SalesSession<'_> {
             return Err(PendingError::DurableStoreRequired);
         };
         let snapshot = store
-            .load_pending(id.0.value())?
+            .load_pending(&id.0.to_string())?
             .ok_or(PendingError::NotFound)?;
         let review = decode(&snapshot)?;
         Ok(send(id, &review))
@@ -204,13 +204,27 @@ fn encode_undated(review: &Review) -> String {
 }
 
 pub fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
+    let review = parse_review(snapshot)?;
+    if !matches!(review.payment, ProposedPayment::Legacy) {
+        let total = review
+            .amounts()
+            .map_err(|_| InvalidStoredText)?
+            .total
+            .minor_units();
+        super::payment::stage(&review, total, &std::collections::BTreeMap::new())
+            .map_err(|_| InvalidStoredText)?;
+    }
+    Ok(review)
+}
+
+fn parse_review(snapshot: &str) -> Result<Review, InvalidStoredText> {
     if let Some(loaded) = snapshot.strip_prefix("9|") {
         let (rate, rest) = loaded.split_once('|').ok_or(InvalidStoredText)?;
         let rate: i64 = rate.parse().map_err(|_| InvalidStoredText)?;
         if rate <= 0 || rest.starts_with("9|") {
             return Err(InvalidStoredText);
         }
-        let mut review = decode(rest)?;
+        let mut review = parse_review(rest)?;
         review.draft = review
             .draft
             .with_loading_rate(Money::from_minor_units(rate));
@@ -229,6 +243,10 @@ pub fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
 }
 
 fn decode_undated(snapshot: &str) -> Result<Review, InvalidStoredText> {
+    decode_payload(snapshot, false)
+}
+
+fn decode_payload(snapshot: &str, crate_only: bool) -> Result<Review, InvalidStoredText> {
     let invalid = || InvalidStoredText;
     if snapshot.starts_with("4|") || snapshot.starts_with("11|") {
         return checkout_snapshot::decode(snapshot);
@@ -237,7 +255,10 @@ fn decode_undated(snapshot: &str) -> Result<Review, InvalidStoredText> {
         return crate_snapshot::decode(snapshot);
     }
     if let Some(mixed) = snapshot.strip_prefix("10|") {
-        return crate_snapshot::decode_mixed(mixed, decode_undated);
+        if crate_only {
+            return Err(invalid());
+        }
+        return crate_snapshot::decode_mixed(mixed, |ordinary| decode_payload(ordinary, true));
     }
     let mut fields: Vec<_> = snapshot.split('|').collect();
     let payment = if fields.first() == Some(&"3") {
@@ -279,6 +300,8 @@ fn decode_undated(snapshot: &str) -> Result<Review, InvalidStoredText> {
     let prices = if *version == "1" {
         let value = Money::from_minor_units(price.parse().map_err(|_| invalid())?);
         vec![value; decoded.len()]
+    } else if price.is_empty() && decoded.is_empty() && crate_only {
+        Vec::new()
     } else {
         price
             .split(',')
@@ -290,7 +313,7 @@ fn decode_undated(snapshot: &str) -> Result<Review, InvalidStoredText> {
             })
             .collect::<Result<Vec<_>, _>>()?
     };
-    if decoded.is_empty()
+    if (decoded.is_empty() && !crate_only)
         || prices.len() != decoded.len()
         || prices.iter().any(|price| price.minor_units() < 0)
     {

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use crate::crate_row_codec;
@@ -7,7 +6,7 @@ use super::{
     DraftId, InvalidStoredText, Money, ProposedPayment, ProvisionalDraft, Review, decode_customer,
     encode_customer,
 };
-use crate::confirmation::{CheckoutTerms, payment};
+use crate::confirmation::CheckoutTerms;
 
 /// Crate rows joined by `;;` (a row's own text never holds an empty component).
 fn encode_rows(review: &Review) -> String {
@@ -54,7 +53,7 @@ fn decode_packs(text: &str) -> Result<Vec<NonZeroU32>, InvalidStoredText> {
 /// its ordinary lines.
 pub(super) fn encode_mixed(review: &Review, inner: impl Fn(&Review) -> String) -> Option<String> {
     let ordinary = review.draft.lines().len();
-    if ordinary == 0 || review.draft.crate_rows().is_empty() {
+    if review.draft.crate_rows().is_empty() {
         return None;
     }
     let mut lines_only = review.clone();
@@ -86,7 +85,7 @@ pub(super) fn decode_mixed(
         return Err(invalid());
     };
     let mut review = inner(rest)?;
-    if review.draft.lines().is_empty() || review.crate_packs.is_some() {
+    if !review.draft.crate_rows().is_empty() || review.crate_packs.is_some() {
         return Err(invalid());
     }
     for row in decode_rows(rows)? {
@@ -114,7 +113,7 @@ pub(super) fn encode(review: &Review) -> Option<String> {
     let packs = encode_packs(review)?;
     Some(format!(
         "5|{}|{}|{}|{}|{}|{}|{}|{}|{}",
-        review.draft.id().value(),
+        review.draft.id(),
         review.draft_revision,
         review.terms_revision,
         encode_customer(review.draft.customer()),
@@ -163,9 +162,8 @@ pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
         return Err(invalid());
     }
     let packs = decode_packs(packs)?;
-    let mut draft =
-        ProvisionalDraft::new(DraftId::new(id.parse().map_err(|_| invalid())?), Vec::new())
-            .with_customer(decode_customer(customer)?);
+    let mut draft = ProvisionalDraft::new(DraftId::parse(id).map_err(|_| invalid())?, Vec::new())
+        .with_customer(decode_customer(customer)?);
     for row in rows {
         draft.add_crate_row(row);
     }
@@ -182,8 +180,6 @@ pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
         }),
         crate_packs: Some(packs),
     };
-    let amounts = review.amounts().map_err(|_| invalid())?;
-    payment::stage(&review, amounts.total.minor_units(), &BTreeMap::new())
-        .map_err(|_| invalid())?;
+    review.amounts().map_err(|_| invalid())?;
     Ok(review)
 }

@@ -133,3 +133,15 @@ fn online_snapshot_rejects_undated_and_invalid_named_payments() {
         assert!(decode(invalid).is_err(), "accepted {invalid}");
     }
 }
+
+#[test]
+fn loaded_payments_validate_against_the_final_total() {
+    let online = "9|50|8|6|2024-02-29|3|a:device-1|2|3|125|2,61,62|1,1|175";
+    let cash =
+        "9|50|7|175|6|2024-02-29|2|a:device-2|2|3|125|1,,4C6F63616C202D204E65696768626F72|1,1";
+    for payload in [online, cash] {
+        let restored = decode(payload).unwrap();
+        assert_eq!(restored.amounts().unwrap().total.minor_units(), 175);
+        assert_eq!(decode(&encode(&restored)).unwrap(), restored);
+    }
+}

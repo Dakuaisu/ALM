@@ -21,13 +21,13 @@ pub trait DurableDraftStore: Send {
     ///
     /// # Errors
     /// Returns a storage failure if the approval cannot be committed.
-    fn save_pending(&mut self, request: u64, snapshot: &str) -> Result<(), DraftStoreFailure>;
+    fn save_pending(&mut self, request: &str, snapshot: &str) -> Result<(), DraftStoreFailure>;
 
     /// Loads an encoded Owner approval.
     ///
     /// # Errors
     /// Returns a storage failure on a failed or undecodable read.
-    fn load_pending(&self, request: u64) -> Result<Option<String>, DraftStoreFailure>;
+    fn load_pending(&self, request: &str) -> Result<Option<String>, DraftStoreFailure>;
 }
 
 /// A durable store's own error, carried opaquely; `alm-store` puts its `DraftStorageError` here.
