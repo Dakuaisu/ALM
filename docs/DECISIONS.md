@@ -353,3 +353,24 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **Money:** a bill's loading charge (packets × loading rate) and its total are rounded to the paisa **on that bill**, half up, and stored as exact paise. Balances add the stored paise. This departs from the HTML's floating-point totals; the documented example (three unpaid "1 pc" bills of a 3-piece pack at ₹1.49/pkt loading) shows ₹152 where the HTML shows ₹151. Accepted.
 - **Stock:** crate components may hold loose pieces. Stock, FIFO lots and movements are kept exactly in pieces (whole numbers); packets are derived for display. Screens show stock as the HTML does ("9 + 3pc", and packet figures rounded for display as the HTML's `fmtN`), never a raw float.
 - **Pack-size changes:** a sale keeps the pack size it was made with; changing a product's pack size later does not recompute earlier bills or stock (the HTML's retroactive recompute is not carried over).
+
+## DEC-036 Physical stock count: full packets and loose pieces (F-002)
+- Decided by: owner (2026-12-01: "stock-count form use those two fields"); the blank-field, stale-review and validation rules were proposed by the reviewer and are recorded with it
+- Status: OWNER DECISION
+
+- **Form:** for a product whose pack holds more than one piece, the Stock Adjust (physical count) dialog takes **Full packets** and **Loose pieces**. Full packets is prefilled with the whole packets on hand; Loose pieces starts blank. A one-piece pack keeps the single count field. The fridge figure stays a whole-packet display count.
+- **Count:** the counted stock is full packets × pack size + loose pieces, kept exactly in pieces (DEC-035). Loose pieces may be 0; a figure of a full pack or more is added as pieces, not refused.
+- **Blank means "not counted":** with Full packets unchanged and Loose pieces blank, stock, lots, movements and the movement epoch stay as they are, and the fridge figure can still change. With Full packets changed, the count is refused until Loose pieces is filled in (0 if none). A blank never removes loose stock.
+- **Stale review:** the count is checked against the exact on-hand pieces and the pack size the dialog showed; any change in between is a stale review and nothing is saved.
+- **Everywhere:** the same rules hold in the core, `LocalAuthority` and the SQL authority (`count_stock`), for every role DEC-034 lets count stock. This departs from the HTML's `adjustStock`, which takes a single, possibly fractional, packet figure.
+
+## DEC-037 Owner backups leave the device with the session (F-008)
+- Decided by: owner (2026-12-02: "Remove from device"; "Share + restore from file"); the handling of older shared backups, the other ways a session ends and the queued-actions note were proposed by the reviewer and recorded with it
+- Status: OWNER DECISION
+
+- **Removal:** when an account's session ends on a device (sign-out, downgrade from Owner, revocation, the sign-in service ending the session, or a change of authority connection), the app removes that account's backups, every restored copy, every copy of a chosen backup file and any other device file holding Owner-only figures (costs, buy rates, FIFO values, margins, profit; DEC-034). Copies already shared or saved outside the app are not affected.
+- **Older backups:** backups in the shared `backups` folder from before backups were kept per account have no recorded maker. They are listed for no one and are removed at the first session end on that device.
+- **Listing:** an on-device backup is listed and restorable only for the account that made it.
+- **Keeping a copy:** as with the HTML's "⬇ Full Backup (.json)" and "⬆ Restore Backup", an Owner can share or save a copy of any listed backup through the same share path as the Excel and CSV exports, and can restore a backup file chosen from outside the app through the existing file picker. A chosen file is checked at a fresh place first, exactly like an on-device backup, so a bad file changes nothing. Only an Owner can do either.
+- **Messages:** the downgrade, revocation and sign-out messages say this account's backups were removed from this device. The Backup section says backups stay on the device only until sign-out, and to share or save a copy to keep one. No message claims a removal that did not happen; a failed step is reported as incomplete cleanup.
+- **Unchanged:** a normal sign-out still keeps the account's unsent queued actions for its next sign-in, and a downgrade or revocation still discards them. Queued actions are outside this decision.

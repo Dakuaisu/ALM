@@ -4,6 +4,8 @@
 
 Use this checklist for one combined owner request when needed. The numbered entries below retain the evidence, scope, and status of each item. Do not ask again for the deployed HTML identity or for routine local implementation approval. Owner replay of the demo is optional and is not on this checklist.
 
+For the current source-only reconciliation, offline prep and later check sequence, see the [local pre-test handoff](../phase2-local/rehearsal/PRETEST.md). The statuses below remain the authority for owner gates.
+
 - [ ] **Discovery prerequisites — OPEN-001, OPEN-008:** Supply the remaining deployment details and dependencies, and provide the contained browser environment. Provisioning it is not a passing isolation probe or a completed walkthrough.
 - [ ] **Protected evidence and access — OPEN-002, OPEN-006:** Separately authorize each required environment and real-record use. Specify the permitted read-only metadata or protected copies for discovery and, separately, the isolated hosted test project and accounts for integration tests. Neither permits production writes. Do not put credentials or raw records in the repository.
 - [ ] **Business and permission decisions — OPEN-003, OPEN-009 (OPEN-004 decided in DEC-034):** Decide source conflicts and precedence with accounting; approve the production role/data matrix and stale-term authority. Require a written decision before any material departure from the HTML. In particular, do not change `BillDate` or either paste-mismatch threshold to clear an unverified case.
@@ -24,13 +26,13 @@ The owner must provide protected Supabase metadata or explicitly authorize least
 - Status: OPEN
 Continue the [static record crosswalk](PHASE1_DISCOVERY.md#per-record-source-crosswalk). Actual overlap, invoice series and periods, historical GST treatment, payment reconciliation, stock and godown boundaries, and source precedence are blocked pending protected evidence under OPEN-001/002. Keep OPEN-003 open; bring discrepancies and proposed precedence to the owner and accounting reviewer before migration.
 ## OPEN-004 Permission and draft conflict decisions
-- Status: DECIDED (DEC-034, 2026-11-27); implementation pending
+- Status: DECIDED and implemented for the local/synthetic authority (DEC-034, 2026-11-27; [results](RESULTS.md#dec-034-owner-and-manager-permission-matrix-synthetic-development-data)). Production gates and unresolved items below are separate.
 
-The owner approved the Owner/Manager matrix in [DEC-034](DECISIONS.md#dec-034-owner-and-manager-permission-matrix-open-004). The questions below are answered there; they stay listed for traceability.
+The owner approved the Owner/Manager matrix in [DEC-034](DECISIONS.md#dec-034-owner-and-manager-permission-matrix-open-004); use it for the current permissions and session rules. The dated notes below record the earlier questions and behavior. Backup retention on a device is decided in [DEC-037](DECISIONS.md#dec-037-owner-backups-leave-the-device-with-the-session-f-008) and the physical-count units in [DEC-036](DECISIONS.md#dec-036-physical-stock-count-full-packets-and-loose-pieces-f-002). Provisioning and other choices not decided by DEC-034 remain open. Authority-side re-parsing of raw legacy files, called for by DEC-034, is implemented for the local/synthetic authority: a new import must be `legacy-map-2`, and the SQL authority derives the canonical plan from the raw source (`20261209070000`–`20261209090000`); see the [first local gate](RESULTS.md).
 
-The owner must approve the role and data matrix, provisioned device rules, and who may resolve stale price, tax, stock, or credit terms. The proposals remain unapproved under DEC-015; unapproved operations remain denied.
+The earlier role proposals below are historical and do not supersede DEC-034. Provisioned device rules and anything not decided by DEC-034 remain open; unapproved operations remain denied.
 
-Screen-access questions from the app ports (recorded at `66dfcfe`; not decided). The core currently denies the Manager on each:
+Screen-access questions from the app ports (recorded at `66dfcfe`; then undecided). At that point the core denied the Manager on each:
 
 - Counter: the HTML shows it to everyone, with no amounts.
 - Customers balances and ledger.
@@ -168,7 +170,7 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 ## OPEN-013 App screen departures from the HTML
 - Status: OWNER-BLOCKED
 
-Recorded at `66dfcfe` from the batch 1 and partial batch 2 screen ports in `phase2-local/crates/alm-app`. None is approved; each needs a written owner decision to keep, or a fix to match the HTML. Every unported sub-action is listed per screen in the commits and in [RESULTS.md](RESULTS.md#review-fixes-batch-1-book-screens-batch-1-integrated-check-and-partial-batch-2).
+Recorded at `66dfcfe` from the batch 1 and partial batch 2 screen ports in `phase2-local/crates/alm-app`. The dated entries below preserve that history; see the [current source status](../phase2-local/rehearsal/PRETEST.md#current-work-and-its-next-gate) for implementations that landed later. Any remaining material departure still needs a written owner decision to keep, or a fix to match the HTML. Earlier unported sub-actions are listed per screen in the commits and in [RESULTS.md](RESULTS.md#review-fixes-batch-1-book-screens-batch-1-integrated-check-and-partial-batch-2).
 
 - Modals (customer ledger, Cash Book entry, stock lots) are shown inline on the page.
 - Dates show as ISO (2026-11-23), not the HTML's display format.
@@ -218,9 +220,9 @@ Status at `2a6ff3e`: closed: Owner screens read server rows (REST works end to e
 - (Found at `fe5db4e`) A crate bill can hold only its crate. The HTML's New Bill mixes crate rows and ordinary lines on one bill (`draft.items` rendered as `crateRow` or `lineRow`, HTML L3640).
 
 ## OPEN-014 Fractional packets in crates
-- Status: DECIDED (DEC-035, 2026-11-28); implementation pending
+- Status: DECIDED and implemented for the local/synthetic authority (DEC-035, 2026-11-28; [results](RESULTS.md#dec-035-loose-piece-billing-and-hosted-test-readiness)).
 
-Recorded at `71cf2ac`. In the HTML a crate component of loose pieces (for example 1 piece of a 3-piece packet) counts as a fraction of a packet. The Rust app refuses such crates until the owner chooses the rule; see the [RESULTS section](RESULTS.md#crate-only-bills-session-header-ci-robustness-full-invoice-image-archive-regeneration-and-fractional-packets-held-for-an-owner-decision) for the exact HTML numbers.
+When recorded at `71cf2ac`, the Rust app refused fractional crates pending the owner's choice. DEC-035 now governs the local implementation. The historical alternatives below and their [source comparison](RESULTS.md#crate-only-bills-session-header-ci-robustness-full-invoice-image-archive-regeneration-and-fractional-packets-held-for-an-owner-decision) are retained for traceability.
 
 - **Money:** the HTML stores loading as packets × rate in floating point, so bills can hold fractions of a paisa. Three unpaid "1 pc" bills (pack 3) at ₹1.49/pkt loading show a balance of ₹151 in the HTML but ₹152 if each bill's loading is rounded to the paisa. Choose: round per bill to the paisa, or keep exact fractions end to end.
 - **Stock:** the HTML shows fractional on-hand ("9 + 3pc", "0.33 pkt", raw floats on New Bill). Exact support needs opened-packet state across stock, FIFO, cancel/edit, counts and every packet report.
