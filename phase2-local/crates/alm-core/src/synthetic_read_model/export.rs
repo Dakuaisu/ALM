@@ -18,11 +18,30 @@ fn money(minor: i64) -> String {
 }
 
 fn csv(value: &str) -> String {
-    if value.contains([',', '"', '\n']) {
+    if value.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
         value.into()
     }
+}
+
+fn csv_text(value: &str) -> String {
+    // Quote formula-like names as text even in clients that evaluate normal CSV cells.
+    let prefix = value.trim_start_matches(' ');
+    if prefix.starts_with(['=', '+', '-', '@', '\t', '\r', '\n']) {
+        csv(&format!("'{value}"))
+    } else {
+        csv(value)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn spreadsheet_names_are_serialized_as_literal_text() {
+    assert_eq!(csv_text("=Inventory"), "'=Inventory");
+    assert_eq!(csv_text("A\rB"), "\"A\rB\"");
+    assert_eq!(csv_text("A\n\"B\""), "\"A\n\"\"B\"\"\"");
+    assert_eq!(csv(&money(-125)), "-1.25");
 }
 
 fn xml(value: &str) -> String {
@@ -44,6 +63,22 @@ fn text(value: impl Into<String>) -> Cell {
 }
 fn number(value: impl ToString) -> Cell {
     Cell::Number(value.to_string())
+}
+
+fn packet_quantity(pieces: Option<i64>, pack: std::num::NonZeroU32) -> Cell {
+    let Some(pieces) = pieces else {
+        return text("—");
+    };
+    let pack = i64::from(pack.get());
+    if pieces % pack == 0 {
+        number(pieces / pack)
+    } else {
+        text(format!(
+            "{} + {}pc",
+            pieces.div_euclid(pack),
+            pieces.rem_euclid(pack)
+        ))
+    }
 }
 
 fn sheet(name: &str, headers: &[&str], rows: Vec<Vec<Cell>>) -> String {
@@ -107,7 +142,14 @@ impl ReadModel {
                 ];
                 rows.push(
                     row.iter()
-                        .map(|cell| csv(cell))
+                        .enumerate()
+                        .map(|(i, cell)| {
+                            if matches!(i, 2..=5) {
+                                csv_text(cell)
+                            } else {
+                                csv(cell)
+                            }
+                        })
                         .collect::<Vec<_>>()
                         .join(","),
                 );
@@ -200,13 +242,17 @@ impl ReadModel {
             .products
             .iter()
             .map(|p| {
-                vec![
-                    text(&p.item),
-                    number(p.purchased),
-                    number(p.sold),
-                    number(p.on_hand),
-                    number(p.reorder),
-                ]
+                let (bought, sold, on_hand) = if let Some(exact) = &p.inventory {
+                    (
+                        packet_quantity(exact.purchased_pieces, exact.pack),
+                        packet_quantity(exact.sold_pieces, exact.pack),
+                        packet_quantity(Some(i64::from(exact.on_hand_pieces)), exact.pack),
+                    )
+                } else {
+                    let legacy = |qty| if qty == 0 { text("—") } else { number(qty) };
+                    (legacy(p.purchased), legacy(p.sold), number(p.on_hand))
+                };
+                vec![text(&p.item), bought, sold, on_hand, number(p.reorder)]
             })
             .collect();
         output.push_str(&sheet(

@@ -185,6 +185,18 @@ pub struct Product {
     pub sold: u32,
     pub on_hand: i64,
     pub reorder: u32,
+    /// Exact stock for new live backups; older archives keep their original packet fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inventory: Option<ArchivedInventory>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchivedInventory {
+    pub pack: std::num::NonZeroU32,
+    pub on_hand_pieces: u32,
+    pub purchased_pieces: Option<i64>,
+    pub sold_pieces: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -40,12 +40,9 @@ impl Trial {
             .lines
             .iter()
             .map(|line| {
-                line.label.clone().unwrap_or_else(|| {
-                    self.directory
-                        .products(&self.posted)
-                        .find(|(product, _)| *product == line.product)
-                        .map_or_else(|| line.product.to_string(), |(_, name)| name.to_owned())
-                })
+                line.label
+                    .clone()
+                    .unwrap_or_else(|| line.product.to_string())
             })
             .collect();
         let lines: Vec<_> = bill
@@ -128,12 +125,10 @@ impl Trial {
             .lines
             .iter()
             .map(|line| {
-                let name = line.label.clone().unwrap_or_else(|| {
-                    self.directory
-                        .products(&self.posted)
-                        .find(|(product, _)| *product == line.product)
-                        .map_or_else(|| line.product.to_string(), |(_, name)| name.to_owned())
-                });
+                let name = line
+                    .label
+                    .clone()
+                    .unwrap_or_else(|| line.product.to_string());
                 (line.product, name)
             })
             .collect())

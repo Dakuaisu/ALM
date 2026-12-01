@@ -67,6 +67,15 @@ impl Archive {
         if self.version != 1 {
             return Err(Error::InvalidArchive);
         }
+        let mut sale_ids = std::collections::BTreeSet::new();
+        if self
+            .records
+            .sales
+            .iter()
+            .any(|sale| sale.id.is_empty() || !sale_ids.insert(&sale.id))
+        {
+            return Err(Error::InvalidArchive);
+        }
         if let Some(scope) = &self.scope {
             scope.validate(&self.records)?;
         }
@@ -214,6 +223,27 @@ impl ReadModel {
     pub fn backup(&self, role: Role) -> Result<Vec<u8>, Error> {
         owner(role)?;
         self.archive_bytes(&self.records, &self.profile)
+    }
+
+    /// The settings restored to the live device are not a second copy of the archive book.
+    pub fn settings_archive(&self, role: Role) -> Result<Vec<u8>, Error> {
+        owner(role)?;
+        Ok(serde_json::to_vec(&Archive {
+            version: 1,
+            records: Records {
+                reorder_default: self.records.reorder_default,
+                products: Vec::new(),
+                customers: Vec::new(),
+                sales: Vec::new(),
+                receipts: Vec::new(),
+            },
+            profile: self.profile.clone(),
+            scope: None,
+            gst: None,
+            purchase_orders: None,
+            standalone_gst: None,
+            standalone_gst_deleted: None,
+        })?)
     }
 
     pub fn apply_product_settings(

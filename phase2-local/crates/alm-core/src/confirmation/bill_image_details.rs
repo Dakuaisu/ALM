@@ -100,13 +100,12 @@ impl super::ConfirmationFixture {
         let draft = review.draft();
         details.loading_rate = Some(review.loading_rate());
         let ordinary = draft.lines().len();
+        let mut component_index = ordinary;
         for (index, row) in draft.crate_rows().iter().enumerate() {
             let contents = super::bill_image::crate_contents(row.components().iter().map(|c| {
-                (
-                    self.catalog.item_name(c.product).unwrap_or_default(),
-                    c.quantity.get(),
-                    c.unit == crate::SaleUnit::Piece,
-                )
+                let name = self.frozen_item_name(id, component_index);
+                component_index += 1;
+                (name, c.quantity.get(), c.unit == crate::SaleUnit::Piece)
             }));
             if let Some(line) = details.lines.get_mut(ordinary + index) {
                 line.contents = contents;

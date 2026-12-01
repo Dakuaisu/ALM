@@ -132,6 +132,17 @@ fn owner_rename_changes_exact_lookup_but_preserves_sale_purchase_and_lots() {
         [expected_line]
     );
     assert_eq!(fixture.current_sale(OWNER, SALE), Ok((&review, &receipt)));
+    let preview = fixture
+        .bill_preview(OWNER, SALE, crate::confirmation::BalanceMode::AsOnBillDate)
+        .unwrap();
+    assert_eq!(preview.lines[0].label.as_deref(), Some(OLD));
+    let archived = fixture
+        .archive_records(
+            OWNER,
+            &crate::confirmation::owner_billing::BillingDirectory::default(),
+        )
+        .unwrap();
+    assert_eq!(archived.sales[0].lines[0].item, OLD);
     assert_eq!(receipt.invoice, 1);
     assert_eq!(receipt.quantity, 2);
     assert_eq!(receipt.total, Money::from_minor_units(1_000));

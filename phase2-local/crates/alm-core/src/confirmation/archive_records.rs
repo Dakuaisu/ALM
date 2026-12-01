@@ -4,7 +4,18 @@
 use super::owner_billing::BillingDirectory;
 use super::{ConfirmationError, ConfirmationFixture, ReceiptMode};
 use crate::synthetic_read_model::{Customer, Line, LineKind, Product, Receipt, Records, Sale};
-use crate::{DraftCustomer, DraftCustomerId, Money, Role};
+use crate::{BillDate, DraftCustomer, DraftCustomerId, Money, Role};
+use std::collections::BTreeMap;
+
+#[cfg(test)]
+thread_local! {
+    static BALANCE_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn count_balance_work() {
+    BALANCE_WORK.with(|work| work.set(work.get() + 1));
+}
 
 fn mode(mode: ReceiptMode) -> &'static str {
     match mode {
@@ -36,6 +47,18 @@ impl ConfirmationFixture {
             .product_list(role, "", None)
             .map_err(|_| ConfirmationError::AccessDenied)?
             .rows;
+        // Derive all recorded movements from the frozen stock register in one pass. An old
+        // book without that history still backs up exact current stock, with unknown movement totals.
+        let from = BillDate::new(1, 1, 1).map_err(|_| ConfirmationError::InvalidDraft)?;
+        let through = BillDate::new(9999, 12, 31).map_err(|_| ConfirmationError::InvalidDraft)?;
+        let all = super::MovementRange::new(from, through)
+            .map_err(|_| ConfirmationError::InvalidDraft)?;
+        let movements: BTreeMap<_, _> = self
+            .open_piece_movement_range(role, all)
+            .into_iter()
+            .flatten()
+            .map(|row| (row.product.value(), (row.received, row.dispatched)))
+            .collect();
         let products = rows
             .into_iter()
             .map(|row| {
@@ -56,6 +79,15 @@ impl ConfirmationFixture {
                     purchased: 0,
                     sold: 0,
                     on_hand: i64::from(row.on_hand),
+                    inventory: self.product_stock_quantity(role, row.product).map(|qty| {
+                        let moved = movements.get(&row.product.value());
+                        crate::synthetic_read_model::ArchivedInventory {
+                            pack: qty.pack,
+                            on_hand_pieces: qty.pieces,
+                            purchased_pieces: moved.map(|(received, _)| *received),
+                            sold_pieces: moved.map(|(_, sold)| *sold),
+                        }
+                    }),
                 }
             })
             .collect();
@@ -70,6 +102,7 @@ impl ConfirmationFixture {
             });
         }
         let mut sales = Vec::new();
+        let balances = HistoricalBalances::from_fixture(self)?;
         for (id, (review, receipt, _)) in &self.current_sales {
             if (review.checkout.is_some() || !review.draft.crate_rows().is_empty())
                 && !review.is_named_crate_sale()
@@ -98,11 +131,7 @@ impl ConfirmationFixture {
                     .checked_mul(i64::from(quantity))
                     .ok_or(ConfirmationError::Overflow)?;
                 lines.push(Line {
-                    item: self
-                        .catalog
-                        .item_name(line.product_id())
-                        .unwrap_or_default()
-                        .to_owned(),
+                    item: self.frozen_item_name(*id, index).to_owned(),
                     pack: detail.map_or_else(String::new, |d| d.pack_size.to_owned()),
                     uom: detail.map_or_else(String::new, |d| d.uom.to_owned()),
                     packet_quantity: detail.map_or(1, |d| d.packet_quantity.max(1)),
@@ -112,6 +141,7 @@ impl ConfirmationFixture {
                     amount_minor: amount,
                 });
             }
+            let mut component_index = review.draft.lines().len();
             for (index, row) in review.draft.crate_rows().iter().enumerate() {
                 let price = review.crate_rate(index)?;
                 let quantity = row.quantity().get();
@@ -124,14 +154,14 @@ impl ConfirmationFixture {
                         components: row
                             .components()
                             .iter()
-                            .map(|component| crate::synthetic_read_model::Component {
-                                item: self
-                                    .catalog
-                                    .item_name(component.product)
-                                    .unwrap_or_default()
-                                    .to_owned(),
-                                quantity: component.quantity.get(),
-                                piece: component.unit == crate::SaleUnit::Piece,
+                            .map(|component| {
+                                let item = self.frozen_item_name(*id, component_index).to_owned();
+                                component_index += 1;
+                                crate::synthetic_read_model::Component {
+                                    item,
+                                    quantity: component.quantity.get(),
+                                    piece: component.unit == crate::SaleUnit::Piece,
+                                }
                             })
                             .collect(),
                     },
@@ -144,7 +174,7 @@ impl ConfirmationFixture {
                 });
             }
             sales.push(Sale {
-                id: format!("sale-{}", id.value()),
+                id: format!("sale-{id}"),
                 date,
                 number: receipt.invoice,
                 customer,
@@ -161,15 +191,12 @@ impl ConfirmationFixture {
                     .lifecycle
                     .get(id)
                     .is_some_and(|(cancelled, _)| *cancelled),
-                as_on_bill_date: self
-                    .bill_preview(role, *id, super::BalanceMode::AsOnBillDate)
-                    .ok()
-                    .map(|bill| crate::synthetic_read_model::AsOnBillDate {
-                        previous_minor: bill
-                            .previous_balance
-                            .map_or(0, |previous| previous.amount.minor_units()),
-                        previous_date: bill.previous_balance.and_then(|previous| previous.date),
-                    }),
+                as_on_bill_date: balances.for_sale(
+                    self,
+                    *id,
+                    review.draft.customer(),
+                    receipt.invoice,
+                ),
                 loading_rate_minor: Some(review.loading_rate().minor_units()),
             });
         }
@@ -200,6 +227,172 @@ impl ConfirmationFixture {
         })
     }
 }
+
+#[derive(Copy, Clone)]
+struct BalanceEvent {
+    stamp: u64,
+    invoice: u64,
+    amount: i128,
+    date: BillDate,
+}
+
+struct BalancePrefix(Vec<(u64, i128, BillDate)>);
+
+impl BalancePrefix {
+    fn from_events(events: &[BalanceEvent], key: impl Fn(&BalanceEvent) -> u64) -> Self {
+        let mut ordered: Vec<_> = events.iter().collect();
+        ordered.sort_unstable_by_key(|event| {
+            #[cfg(test)]
+            count_balance_work();
+            key(event)
+        });
+        let mut sum = 0;
+        let mut latest: Option<BillDate> = None;
+        Self(
+            ordered
+                .into_iter()
+                .map(|event| {
+                    #[cfg(test)]
+                    count_balance_work();
+                    sum += event.amount;
+                    let date = latest
+                        .filter(|day| day.parts() > event.date.parts())
+                        .unwrap_or(event.date);
+                    latest = Some(date);
+                    (key(event), sum, date)
+                })
+                .collect(),
+        )
+    }
+
+    fn before(&self, cutoff: u64) -> (i128, Option<BillDate>) {
+        let i = self.0.partition_point(|(key, ..)| {
+            #[cfg(test)]
+            count_balance_work();
+            *key < cutoff
+        });
+        i.checked_sub(1)
+            .map_or((0, None), |i| (self.0[i].1, Some(self.0[i].2)))
+    }
+}
+
+struct HistoricalBalances<'a> {
+    keys: BTreeMap<crate::DraftId, Option<super::CreationKey>>,
+    by_customer: BTreeMap<&'a str, (BalancePrefix, BalancePrefix)>,
+}
+
+impl<'a> HistoricalBalances<'a> {
+    fn from_fixture(fixture: &'a ConfirmationFixture) -> Result<Self, ConfirmationError> {
+        #[cfg(test)]
+        for _ in &fixture.first_posts {
+            count_balance_work();
+        }
+        let keys: BTreeMap<_, _> = fixture.first_posts.iter().copied().collect();
+        let mut customers: BTreeMap<&str, Vec<BalanceEvent>> = BTreeMap::new();
+        for (id, (review, receipt, _)) in &fixture.current_sales {
+            #[cfg(test)]
+            count_balance_work();
+            let DraftCustomer::Selected { id: customer, .. } = review.draft.customer() else {
+                continue;
+            };
+            if fixture
+                .lifecycle
+                .get(id)
+                .ok_or(ConfirmationError::InvalidDraft)?
+                .0
+            {
+                continue;
+            }
+            customers
+                .entry(customer.value())
+                .or_default()
+                .push(BalanceEvent {
+                    stamp: keys
+                        .get(id)
+                        .copied()
+                        .flatten()
+                        .map_or(0, super::CreationKey::value),
+                    invoice: receipt.invoice,
+                    amount: i128::from(receipt.total.minor_units())
+                        - i128::from(
+                            receipt
+                                .received
+                                .ok_or(ConfirmationError::InvalidDraft)?
+                                .minor_units(),
+                        ),
+                    date: review
+                        .draft
+                        .bill_date()
+                        .ok_or(ConfirmationError::InvalidDraft)?,
+                });
+        }
+        for payment in &fixture.preview_payments {
+            #[cfg(test)]
+            count_balance_work();
+            customers
+                .entry(&payment.customer_id)
+                .or_default()
+                .push(BalanceEvent {
+                    stamp: payment
+                        .metadata
+                        .as_ref()
+                        .map_or(0, |meta| meta.creation_key.value()),
+                    invoice: payment.after_invoice,
+                    amount: -i128::from(payment.amount.minor_units()),
+                    date: payment.date,
+                });
+        }
+        let by_customer = customers
+            .into_iter()
+            .map(|(id, events)| {
+                (
+                    id,
+                    (
+                        BalancePrefix::from_events(&events, |e| e.stamp),
+                        BalancePrefix::from_events(&events, |e| e.invoice),
+                    ),
+                )
+            })
+            .collect();
+        Ok(Self { keys, by_customer })
+    }
+
+    fn for_sale(
+        &self,
+        fixture: &ConfirmationFixture,
+        id: crate::DraftId,
+        customer: &DraftCustomer,
+        invoice: u64,
+    ) -> Option<crate::synthetic_read_model::AsOnBillDate> {
+        let (balance, date) = match customer {
+            DraftCustomer::Selected { id: customer, .. } => {
+                let opening = fixture
+                    .customer_openings
+                    .get(customer.value())
+                    .map_or(0, |o| o.amount.minor_units());
+                let (events, date) = self.by_customer.get(customer.value()).map_or(
+                    (0, None),
+                    |(timed, numbered)| match self.keys.get(&id).copied().flatten() {
+                        Some(stamp) => timed.before(stamp.value()),
+                        None => numbered.before(invoice),
+                    },
+                );
+                (i64::try_from(i128::from(opening) + events).ok()?, date)
+            }
+            DraftCustomer::Typed(name) if name == "Local - Neighbor" => (0, None),
+            _ => return None,
+        };
+        let previous_minor = crate::bill_math::round_balance(balance)?;
+        Some(crate::synthetic_read_model::AsOnBillDate {
+            previous_minor,
+            previous_date: date.filter(|_| previous_minor != 0),
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "archive_records/scaling_tests.rs"]
+mod scaling_tests;
 
 #[cfg(test)]
 mod tests {
@@ -258,5 +451,84 @@ mod tests {
             f.archive_records(Role::Manager, &directory()),
             Err(ConfirmationError::AccessDenied)
         );
+    }
+
+    #[test]
+    fn archive_round_trip_keeps_scoped_bills_and_their_prior_balances() {
+        use crate::confirmation::{BalanceMode, RequestId};
+        use crate::synthetic_read_model::{ReadModel, SaleId};
+        use crate::{DraftCustomer, DraftId, DraftLine, Money, ProductId, ProvisionalDraft};
+        use std::num::NonZeroU32;
+        let mut f = fixture().unwrap();
+        let directory = directory();
+        let date = "2025-05-02".parse().unwrap();
+        let ids = [
+            DraftId::scoped("owner:dev-a", 1).unwrap(),
+            DraftId::scoped("owner:dev-b", 1).unwrap(),
+        ];
+        for (index, id) in ids.into_iter().enumerate() {
+            let customer = if index == 0 {
+                "batch1-customer"
+            } else {
+                "batch1-market"
+            };
+            let customer: DraftCustomer = directory.select_customer(&f, customer).unwrap();
+            f.register_draft(
+                ProvisionalDraft::new(
+                    id,
+                    vec![DraftLine::new(
+                        ProductId::new(1),
+                        NonZeroU32::new(u32::try_from(index + 1).unwrap()).unwrap(),
+                    )],
+                )
+                .with_customer(customer)
+                .with_bill_date(Some(date)),
+            )
+            .unwrap();
+            let review = f
+                .review_named(Role::Owner, id, Money::from_minor_units(0))
+                .unwrap();
+            f.confirm(Role::Owner, RequestId::for_draft(id), &review)
+                .unwrap();
+        }
+        let records = f.archive_records(Role::Owner, &directory).unwrap();
+        let model = ReadModel::create(Role::Owner, records, |_| Ok(())).unwrap();
+        let restored =
+            ReadModel::restore(Role::Owner, &model.backup(Role::Owner).unwrap(), |_| Ok(()))
+                .unwrap();
+        for (index, id) in ids.into_iter().enumerate() {
+            let key = format!("sale-{id}");
+            let sale = restored
+                .records(Role::Owner)
+                .unwrap()
+                .sales
+                .iter()
+                .find(|s| s.id == key)
+                .unwrap();
+            let preview = f
+                .bill_preview(Role::Owner, id, BalanceMode::AsOnBillDate)
+                .unwrap();
+            assert_eq!(sale.number, u64::try_from(index + 1).unwrap());
+            assert_eq!(
+                (sale.customer.as_str(), sale.total_minor),
+                (preview.customer.as_str(), preview.total.minor_units())
+            );
+            assert_eq!(
+                sale.as_on_bill_date.as_ref().unwrap().previous_minor,
+                preview
+                    .previous_balance
+                    .map_or(0, |previous| previous.amount.minor_units())
+            );
+            assert!(
+                restored
+                    .archived_estimate(
+                        Role::Owner,
+                        &SaleId::new(key),
+                        date,
+                        BalanceMode::AsOnBillDate
+                    )
+                    .is_ok()
+            );
+        }
     }
 }

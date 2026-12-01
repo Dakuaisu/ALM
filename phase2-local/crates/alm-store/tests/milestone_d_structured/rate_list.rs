@@ -31,6 +31,7 @@ pub(super) fn catalog() -> [Product; 3] {
             sold: 0,
             on_hand: 0,
             reorder: 0,
+            inventory: None,
         },
     )
 }

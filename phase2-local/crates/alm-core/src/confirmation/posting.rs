@@ -47,6 +47,14 @@ impl PostedLineItem {
 }
 
 impl ConfirmationFixture {
+    pub(super) fn frozen_item_name(&self, id: DraftId, index: usize) -> &str {
+        self.posted_sale_items
+            .get(&id)
+            .and_then(|lines| lines.get(index))
+            .and_then(|line| line.item.as_deref())
+            .unwrap_or_default()
+    }
+
     /// Returns stored product text in bill-line order: ordinary lines, then each crate row's
     /// components in order.
     pub fn posted_sale_items(

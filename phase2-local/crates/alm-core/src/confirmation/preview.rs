@@ -120,7 +120,10 @@ impl ConfirmationFixture {
                     quantity: line.quantity(),
                     price,
                     amount,
-                    label: None,
+                    label: match self.frozen_item_name(id, index) {
+                        "" => None,
+                        label => Some(label.to_owned()),
+                    },
                 })
             })
             .collect::<Result<Vec<_>, ConfirmationError>>()?;
@@ -214,6 +217,8 @@ impl ConfirmationFixture {
             .minor_units();
         let mut date: Option<BillDate> = None;
         for (id, (review, receipt, _)) in &self.current_sales {
+            #[cfg(test)]
+            super::archive_records::count_balance_work();
             let DraftCustomer::Selected { id: other, .. } = review.draft.customer() else {
                 continue;
             };
@@ -255,6 +260,8 @@ impl ConfirmationFixture {
             }
         }
         for payment in &self.preview_payments {
+            #[cfg(test)]
+            super::archive_records::count_balance_work();
             if payment.customer_id != customer
                 || before.is_some_and(|(_, invoice, key)| {
                     !before_cutoff(
