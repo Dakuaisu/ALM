@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Server checks on disposable containers bound to 127.0.0.1: postgres:17 (+ pgTAP), GoTrue and
+# Server checks on disposable containers bound to 127.0.0.1: Postgres 17.12 (+ pgTAP), GoTrue and
 # PostgREST on a private Docker network. Applies the plain-Postgres bootstrap and every migration
 # in order, runs pgTAP and the opt-in server suites one at a time, and removes the containers.
 # The JWT secret and passwords are generated here per run and never written to the repository.
@@ -16,9 +16,11 @@ auth_port=${ALM_AUTH_PORT:-9999}
 flags=${CARGO_FLAGS:---locked --offline}
 # Docker Hub's official postgres image through its Amazon ECR Public mirror (no Docker Hub pull
 # limit); PostgREST has no official mirror there, so every pull is retried once after a pause.
-postgres_image=${POSTGRES_IMAGE:-public.ecr.aws/docker/library/postgres:17}
+postgres_image=${POSTGRES_IMAGE:-public.ecr.aws/docker/library/postgres:17.12}
 gotrue_image=${GOTRUE_IMAGE:-public.ecr.aws/supabase/gotrue:v2.198.0}
-postgrest_image=${POSTGREST_IMAGE:-postgrest/postgrest:latest}
+# This is the version recorded for the local disposable stack, not a hosted-version claim.
+postgrest_image=${POSTGREST_IMAGE:-postgrest/postgrest:v16.6}
+pgtap_version=${PGTAP_VERSION:-1.3.4-2.pgdg13+1}
 
 secret=$(openssl rand -hex 32)
 pg_password=$(openssl rand -hex 16)
@@ -44,7 +46,7 @@ for _ in $(seq 1 60); do
   docker exec "$run-db" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break
   sleep 1
 done
-docker exec "$run-db" sh -c 'apt-get update -qq >/dev/null && apt-get install -y -qq postgresql-17-pgtap >/dev/null'
+docker exec "$run-db" sh -c 'apt-get update -qq >/dev/null && apt-get install -y -qq "postgresql-17-pgtap=$1" >/dev/null' sh "$pgtap_version"
 
 psql_db() { docker exec -i "$run-db" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"; }
 
@@ -98,23 +100,33 @@ export ALM_PG_URL="postgres://postgres:$pg_password@127.0.0.1:$pg_port/postgres"
 export ALM_REST_URL="http://127.0.0.1:$rest_port"
 export ALM_GOTRUE_URL="http://127.0.0.1:$auth_port"
 export ALM_JWT_SECRET="$secret"
-export ALM_SKIP_PERF=1
+unset ALM_SKIP_PERF
+load=$(sysctl -n vm.loadavg 2>/dev/null | cut -d' ' -f2) || load=
+if [[ -z ${CI:-} ]] && awk -v load="$load" 'BEGIN {exit !(load + 0 > 16)}'; then
+  export ALM_SKIP_PERF=1
+  echo "Local server timing bounds disabled: one-minute load $load > 16"
+fi
+export ALM_REQUIRE_SERVER=1
 
 suite() {
   echo "== $*"
   # shellcheck disable=SC2086
-  cargo test $flags "$@" -- --test-threads=1
+  cargo test $flags "$@" -- --include-ignored --test-threads=1
 }
 
 suite -p alm-sync --test conformance_postgres
 suite -p alm-sync --test permission_matrix
 suite -p alm-sync --test differential_postgres
+suite -p alm-sync --test dec035 --test piece_projection_restore
 # shellcheck disable=SC2086
-echo "== -p alm-sync --test randomized" && cargo test $flags -p alm-sync --test randomized -- --nocapture
+echo "== -p alm-sync --test randomized" && cargo test $flags -p alm-sync --test randomized -- --ignored --nocapture
 suite -p alm-sync --test postgres_authority
 suite -p alm-sync --test postgres_replay
-suite -p alm-sync --test rest_authority
+echo "== -p alm-sync --test rest_authority"
+# shellcheck disable=SC2086
+cargo test $flags -p alm-sync --test rest_authority -- --include-ignored --test-threads=1 --skip reset_and_seed_for_the_app
 suite -p alm-sync --test gotrue_session
+suite -p alm-cli --test verify_legacy_import
 
 # The app's REST end to end: one account holding the Owner and the Manager token.
 mint() {
@@ -133,6 +145,11 @@ ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
   suite -p alm-app --lib rest_e2e::two_devices_through_rest_see_the_same_posted_rows
 ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
   suite -p alm-app --lib rest_e2e::owner_review_in_rest_mode_names_item_lines_from_the_pulled_catalog
+for fixture in a b; do
+  seed
+  ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
+    suite -p alm-app --lib "rest_e2e::legacy_review_${fixture}_through_rest"
+done
 
 # Real GoTrue accounts on the device: sign-in, sign-out purge, relaunch.
 seed
