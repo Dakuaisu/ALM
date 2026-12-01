@@ -69,58 +69,60 @@ impl SqliteDraftStore {
         }
         let reservation = OpenOptions::new().write(true).create_new(true).open(&path);
         match reservation {
-            Ok(file) => {
-                drop(file);
-                let mut store = Self {
-                    conn: connect(&path)?,
-                };
-                store.initialize_scoped(&key)?;
-                store.enable_wal()?;
-                Ok(store)
-            }
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                check_file_slot(&path)?;
-                let store = connect(&path)
-                    .map(|conn| Self { conn })
-                    .map_err(|_| DraftStorageError::AccountStoreMismatch)?;
-                store.check_scope(&key)?;
-                store.conn.execute_batch(schema::LOADING_TABLE)?;
-                store.enable_wal()?;
-                Ok(store)
-            }
-            Err(error) => Err(error.into()),
+            Ok(file) => drop(file),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
+            Err(error) => return Err(error.into()),
         }
+        check_file_slot(&path)?;
+        let mut store = connect(&path)
+            .map(|conn| Self { conn })
+            .map_err(|_| DraftStorageError::AccountStoreMismatch)?;
+        store.initialize_scoped(&key)?;
+        store.enable_wal()?;
+        Ok(store)
     }
 
     fn initialize_scoped(&mut self, key: &str) -> Result<(), DraftStorageError> {
         let tx = self.begin()?;
-        tx.execute_batch(schema::DRAFT_TABLES)?;
+        // A crash can leave the reservation or an empty SQLite database. Never adopt a
+        // nonempty database without a matching binding.
+        if uninitialized(&tx)? {
+            tx.execute_batch(schema::DRAFT_TABLES)?;
+            tx.execute_batch(&format!(
+                "CREATE TABLE {SCOPE_TABLE} (account_hex TEXT PRIMARY KEY NOT NULL) STRICT;"
+            ))?;
+            tx.execute(&format!("INSERT INTO {SCOPE_TABLE} VALUES (?1)"), [key])?;
+        } else {
+            check_scope(&tx, key)?;
+        }
         tx.execute_batch(schema::LOADING_TABLE)?;
-        tx.execute_batch(&format!(
-            "CREATE TABLE {SCOPE_TABLE} (account_hex TEXT PRIMARY KEY NOT NULL) STRICT;"
-        ))?;
-        tx.execute(&format!("INSERT INTO {SCOPE_TABLE} VALUES (?1)"), [key])?;
         Ok(tx.commit()?)
     }
+}
 
-    fn check_scope(&self, key: &str) -> Result<(), DraftStorageError> {
-        let bound = (|| {
-            let mut query = self
-                .conn
-                .prepare(&format!("SELECT account_hex FROM {SCOPE_TABLE}"))?;
-            let mut rows = query.query([])?;
-            let mut keys = Vec::new();
-            while let Some(row) = rows.next()? {
-                keys.push(text(row, 0)?);
-            }
-            Ok::<_, DraftStorageError>(keys)
-        })();
-        match bound {
-            Ok(keys) if keys == [Some(key.to_owned())] => Ok(()),
-            Ok(_) | Err(DraftStorageError::Sqlite(_) | DraftStorageError::InvalidOutput) => {
-                Err(DraftStorageError::AccountStoreMismatch)
-            }
-            Err(error) => Err(error),
+pub(super) fn uninitialized(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+fn check_scope(conn: &rusqlite::Connection, key: &str) -> Result<(), DraftStorageError> {
+    let bound = (|| {
+        let mut query = conn.prepare(&format!("SELECT account_hex FROM {SCOPE_TABLE}"))?;
+        let mut rows = query.query([])?;
+        let mut keys = Vec::new();
+        while let Some(row) = rows.next()? {
+            keys.push(text(row, 0)?);
         }
+        Ok::<_, DraftStorageError>(keys)
+    })();
+    match bound {
+        Ok(keys) if keys == [Some(key.to_owned())] => Ok(()),
+        Ok(_) | Err(DraftStorageError::Sqlite(_) | DraftStorageError::InvalidOutput) => {
+            Err(DraftStorageError::AccountStoreMismatch)
+        }
+        Err(error) => Err(error),
     }
 }

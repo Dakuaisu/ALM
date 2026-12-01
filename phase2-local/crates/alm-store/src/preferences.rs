@@ -1,6 +1,5 @@
 //! Local presentation preferences stored as one file per key under a directory.
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use alm_core::Money;
@@ -38,15 +37,7 @@ impl Preferences {
     pub fn set(&mut self, preference: Preference) {
         let directory = &self.directory;
         self.state.set(preference, |key, value| {
-            let stage = directory.join(format!("{key}.stage"));
-            if let Ok(mut file) = OpenOptions::new().write(true).create_new(true).open(&stage) {
-                let written = file.write_all(value).and_then(|()| file.sync_all());
-                drop(file);
-                let saved = written.and_then(|()| fs::rename(&stage, directory.join(key)));
-                if saved.is_err() {
-                    let _ = fs::remove_file(stage);
-                }
-            }
+            let _ = crate::atomic_file::save(&directory.join(key), value, false);
         });
     }
 }

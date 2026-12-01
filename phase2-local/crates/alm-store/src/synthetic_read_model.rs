@@ -1,6 +1,6 @@
 //! Synthetic, Owner-scoped read model persisted as one archive file; it cannot post sales.
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
@@ -121,6 +121,28 @@ impl Store {
         )
     }
 
+    /// Removes archive records from the current file, retaining its settings.
+    ///
+    /// # Errors
+    /// Returns an error if access is denied, the archive is invalid, or storage fails.
+    pub fn scrub_to_settings(&mut self, role: Role) -> Result<(), Error> {
+        let current = ReadModel::open(role, || fs::read(&self.path))?;
+        let bytes = current.settings_archive(role)?;
+        let settings = ReadModel::open(role, || Ok(bytes.clone()))?;
+        if current.backup(role)? != bytes {
+            replace(&self.path, &bytes)?;
+        }
+        self.model = settings;
+        Ok(())
+    }
+
+    pub fn apply_restored_settings(&mut self, role: Role, restored: &Self) -> Result<(), Error> {
+        let bytes = restored.settings_archive(role)?;
+        replace(&self.path, &bytes)?;
+        self.model = ReadModel::open(role, || Ok(bytes))?;
+        Ok(())
+    }
+
     pub fn set_reorder_default(&mut self, role: Role, value: u32) -> Result<(), Error> {
         let path = &self.path;
         self.model
@@ -143,22 +165,9 @@ impl Store {
 }
 
 fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    crate::atomic_file::save(path, bytes, true)
 }
 
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let staging = path.with_extension("setting-stage");
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&staging)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    let result = written.and_then(|()| fs::rename(&staging, path));
-    if result.is_err() {
-        let _ = fs::remove_file(staging);
-    }
-    result
+    crate::atomic_file::save(path, bytes, false)
 }

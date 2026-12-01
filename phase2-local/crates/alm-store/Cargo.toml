@@ -6,8 +6,8 @@ edition = "2024"
 [dependencies]
 alm-core = { workspace = true }
 rusqlite = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 alm-core = { workspace = true, features = ["demo-fixture", "test-support"] }
 serde = { workspace = true }
-serde_json = { workspace = true }

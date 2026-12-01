@@ -1,6 +1,7 @@
 //! SQLite draft storage and file-backed archives for the local synthetic slice.
 #![forbid(unsafe_code)]
 
+mod atomic_file;
 mod error;
 #[cfg(test)]
 mod manager_account_tests;

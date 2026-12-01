@@ -7,6 +7,8 @@ use rusqlite::OptionalExtension;
 
 use super::{DraftStorageError, SqliteDraftStore, text};
 
+mod scrub;
+
 const OUTBOX_TABLE: &str = "
 CREATE TABLE IF NOT EXISTS confirmation_outbox (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,

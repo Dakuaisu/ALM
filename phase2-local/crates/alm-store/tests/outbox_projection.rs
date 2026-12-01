@@ -10,6 +10,9 @@ use alm_core::projection::{
 use alm_core::{BillDate, Money, Role};
 use alm_store::{Outbox, OutboxError, OutboxStatus, ProjectionError, ProjectionStore};
 
+#[path = "outbox_projection/scrub.rs"]
+mod scrub;
+
 mod scratch_retry {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),

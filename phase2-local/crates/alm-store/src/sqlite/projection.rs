@@ -91,20 +91,17 @@ impl ProjectionStore {
             return Err(DraftStorageError::InvalidPath);
         }
         let path = directory.join(format!("account-{key}-{}.sqlite3", role_text(role)));
-        let created = match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => {
-                drop(file);
-                true
-            }
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => false,
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => drop(file),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
             Err(error) => return Err(error.into()),
         };
         if !fs::symlink_metadata(&path)?.is_file() {
             return Err(DraftStorageError::InvalidPath);
         }
         let mut conn = connect(&path)?;
-        if created {
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if super::scoped::uninitialized(&tx)? {
             tx.execute_batch(SHARED_TABLES)?;
             tx.execute_batch(BOOK_TABLES)?;
             if role == Role::Owner {
@@ -115,9 +112,8 @@ impl ProjectionStore {
                 "INSERT INTO projection_scope VALUES (?1, ?2)",
                 (&key, role_text(role)),
             )?;
-            tx.commit()?;
         } else {
-            let bound: Option<(String, String)> = conn
+            let bound: Option<(String, String)> = tx
                 .query_row(
                     "SELECT account_hex, role FROM projection_scope",
                     [],
@@ -129,6 +125,7 @@ impl ProjectionStore {
                 return Err(DraftStorageError::AccountStoreMismatch);
             }
         }
+        tx.commit()?;
         // The newest table: a file without it predates the book rows (its Owner sections are
         // the simulation's old state) or the customer contacts.
         let current: i64 = conn.query_row(
@@ -247,7 +244,7 @@ impl ProjectionStore {
         }
         if self.role != Role::Owner
             && (batch.snapshot.as_ref().is_some_and(|s| s.owner.is_some())
-                || rows.lists.keys().any(|path| path.starts_with("owner")))
+                || !manager_raw_rows_allowed(rows))
         {
             return Err(ProjectionError::Rejected);
         }
@@ -346,6 +343,54 @@ impl ProjectionStore {
             snapshot: read_snapshot(&self.conn, self.role)?,
         }))
     }
+}
+
+/// Raw delta state must obey the same role boundary as the typed tables. Inspect keys rather
+/// than display strings (which can legitimately contain e.g. "buy" in a name).
+fn manager_raw_rows_allowed(rows: &StoredRows) -> bool {
+    use serde_json::Value;
+    fn restricted(key: &str) -> bool {
+        matches!(
+            key,
+            "owner"
+                | "buy"
+                | "buy_minor"
+                | "buy_rates"
+                | "margin"
+                | "lots"
+                | "counts"
+                | "cost"
+                | "cost_minor"
+                | "unit_cost_minor"
+                | "stock_value"
+                | "sale_costs"
+                | "cost_basis"
+                | "allocations"
+                | "line_units"
+                | "supplier_prices"
+                | "purchase_avg_minor"
+                | "purchase_buy_minor"
+        )
+    }
+    fn allowed(value: &Value) -> bool {
+        match value {
+            Value::Object(entries) => entries
+                .iter()
+                .all(|(key, value)| !restricted(key) && allowed(value)),
+            Value::Array(items) => items.iter().all(allowed),
+            _ => true,
+        }
+    }
+    let Ok(skeleton) = serde_json::from_str::<Value>(&rows.skeleton) else {
+        return false;
+    };
+    allowed(&skeleton)
+        && rows.lists.iter().all(|(path, rows)| {
+            !path.split('.').any(restricted)
+                && rows.iter().all(|(_, body)| {
+                    serde_json::from_str::<Value>(body).is_ok_and(|value| allowed(&value))
+                })
+        })
 }
 
 fn signed(value: u64) -> Result<i64, ProjectionError> {

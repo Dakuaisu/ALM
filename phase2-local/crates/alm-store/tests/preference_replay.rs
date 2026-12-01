@@ -212,13 +212,22 @@ fn preference_failures_replay_without_changing_business_or_permissions() {
             let mut session = Preferences::load(&case_dir);
             let expected_reopened = if saved_baseline { saved } else { defaults };
             assert_eq!(projection(&session), expected_reopened);
-            fs::create_dir(case_dir.join(format!("{key}.stage"))).unwrap();
+            // A real publication error, not an orphaned stage that later saves can ignore.
+            let path = case_dir.join(key);
+            let prior = case_dir.join("prior-value");
+            if saved_baseline {
+                fs::rename(&path, &prior).unwrap();
+            }
+            fs::create_dir(&path).unwrap();
             session.set(failed);
             let current = projection(&session);
             assert_eq!(current, expected_current);
             let current_row = balance_row(expected_current.2);
             assert!(render(current.2).contains(current_row));
-            fs::remove_dir(case_dir.join(format!("{key}.stage"))).unwrap();
+            fs::remove_dir(&path).unwrap();
+            if saved_baseline {
+                fs::rename(&prior, &path).unwrap();
+            }
             let reopened = projection(&Preferences::load(&case_dir));
             assert_eq!(reopened, expected_reopened);
             let reopened_row = balance_row(expected_reopened.2);
