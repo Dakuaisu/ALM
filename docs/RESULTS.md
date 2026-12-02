@@ -3837,7 +3837,7 @@ Prior local synthetic rehearsal for 30 April 2025. Amounts are in paise. This is
 
 | Item | Check | Prior result |
 | --- | --- | --- |
-| 1 | Ordinary startup | The ordinary-launch fix kept the normal app separate from the opt-in shop-day fixture. |
+| 1 | Ordinary billing | Gross pricing no longer requires an exact GST split. The requested rates passed through core, LocalAuthority, and the app; standalone GST was unchanged. |
 | 2 | Browse | The rehearsal report recorded the Browse fix. This is not evidence of DEC-037 native file picking. |
 | 3 | Automated gates | Prior workspace gate: **969 passed**. Prior UI glue gate: **36 passed**. Neither was rerun for this entry. |
 | 4 | Shop day (macOS AX) | Bill #1: **1,924**, including **224** loading; separate receipt **700**, udhaar **1,224**. Bill #2: **1,349**, cancelled. Closing stock: **5 pc**, FIFO value **2,000**. Intrastate GST: gross **23,600**, taxable **20,000**, CGST **1,800**, SGST **1,800**, IGST **0**. Closing cash **700**; supplier Total Bought **2,400** across **one PO**; archive receipt rate **800** per packet. The scratch-root lock was observed; same-token reopen verification was **NOT RUN**. For [DEC-036](DECISIONS.md#dec-036-physical-stock-count-full-packets-and-loose-pieces-f-002), the specified form labels are “Full packets” and “Loose pieces”; help: “Leave Loose pieces blank to keep the current loose count. If you change Full packets, enter Loose pieces (0 if none).” Refusals: “Enter loose pieces (0 if none).” and “Loose pieces must be a whole number.” Exact wording was not observed in the rehearsal. |
