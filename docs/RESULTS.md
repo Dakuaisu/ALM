@@ -3815,3 +3815,18 @@ The disposable local stack applied all 44 migrations. The server suites passed 1
 | `request_lookup.test.sql` | 9/9 |
 
 **Not run in this gate:** Hosted checks, target-device runs, GUI walkthroughs, native sharing or WhatsApp receipt, and native print or Save as PDF. The macOS app/DMG, Android APK, and Windows cross-build passed as build checks only. This is local synthetic evidence, not production or acceptance evidence.
+
+## Hosted test project: 44 migrations
+
+**Migrations:** The 11 migrations `20261209000000`–`20261209100000` were applied to the hosted test project in order. Each ran in its own transaction together with its `supabase_migrations.schema_migrations` row, and none failed. `scripts/hosted_check.sh` then passed: Auth health, REST and the migration RPC returned 200, and the RPC matched 44/44. The direct database host resolves only over IPv6, and this network had no IPv6 route. The project's IPv4 session pooler was used with the same credentials.
+
+**pgTAP: 693/693.** All 20 files passed with the same per-file counts as the local gate, including `count_stock_loose_pieces` (37), `legacy_canonical_import` (18) and `purchase_product_identity` (9). The project still holds the synthetic ledger from the earlier hosted smoke. The suites expect an empty authority (invoice 1, first IDs), so their first run against that ledger failed on fixture collisions in six files. Each file then ran inside one transaction that:
+1. enabled `alm.allow_claim_roles` locally;
+2. installed pgTAP;
+3. emptied the application tables and reset the migration-seeded invoice counter and authority state;
+4. ran the file;
+5. rolled everything back.
+
+Per-table row counts and the seeded rows matched exactly before and after, so the hosted data is unchanged.
+
+**Not run on hosted:** the reset-based conformance, differential and REST suites; real-account sign-in, and app pulls for the new commands; device or GUI runs. This is test-project evidence, not production or acceptance evidence.
