@@ -3859,3 +3859,18 @@ Prior local synthetic rehearsal for 30 April 2025. Amounts are in paise. This is
 | Receipts Browse | **PASS.** Tapping `Synthetic Customer` from Browse populated the Receive Payment customer field. No payment was posted. |
 
 **Cleanup:** Uninstalled the test package, stopped only the run-owned emulator, and removed the scratch APKs, signing key, logs, and userdata. ADB listed no devices afterward; the original AVD configuration and source APK were unchanged. Windows runtime verification was not run.
+
+### Fresh-emulator follow-up
+
+Tested the unchanged arm64 release APK at `2ac15e3` (unsigned SHA-256 `10bd8c781bd3a5b6db6c83ef30fb238f835d91c079b4de8ed47b9f581cc449db`). A fresh headless `alm-trial` booted in 36.726 s; first launch and same-profile reopen took 2,300 ms and 2,017 ms, with no matched startup or crash markers.
+
+| Check | Follow-up result |
+| --- | --- |
+| DEC-036 multi-piece Adjust | **NOT RUN.** Products and purchase receiving did not expose a pack-size control in this run. Receiving one Synthetic Lime packet moved on-hand from 50 to 51 packets, with fridge at 0; Adjust remained packet-only. The multi-piece hint, unchanged-full/blank-loose, changed-full/blank-loose refusal, and explicit-zero outcomes were not observed. |
+| Ordinary billing | **POSTED; 18% NOT VERIFIED.** A new product at ₹12.00 posted through Owner review as bill #1: ₹12.00 item + ₹1.00 loading = ₹13.00 total, ₹0.00 paid, ₹13.00 balance. Estimate was marked “not a tax invoice.” The trial did not establish that the posted item had an 18% rate. Editing the existing Lime sell rate changed the Owner review rate, while the existing provisional catalog retained ₹118.00; the provisional/Owner rate distinction is already recorded above. |
+| DEC-037 picker and restore | **PASS for valid backup.** Pushed a synthetic ALM-generated backup to Downloads and verified its on-device hash against the host copy. The native picker listed the JSON; ALM imported it as `picked-backup-1.json`. Restore showed “Restored archive: picked-backup-1.json” with 2 products, 2 customers, 0 sales, 0 receipts, and 0 GST bills. It displayed “Settings replaced from this backup; posted data reloaded from the authority” and changed the business name to Synthetic Android Rehearsal 2. |
+| DEC-037 session end and Manager privacy | **NOT RUN.** The offline trial exposed no real sign-out or Manager downgrade. A ₹7.31 buy-rate sentinel was entered, but the release APK returned `package not debuggable` for `run-as`. No private-file byte scan, post-session Downloads survival check, or 30-second Manager Stock/New Bill observation was possible. |
+
+**Standalone 5% GST source parity:** For one unit at ₹106 inclusive, the frozen HTML multiplies rate by quantity at lines 5216–5218, derives unrounded taxable and half-tax at lines 5014–5039 and 5735–5746, and independently formats the amounts at lines 4995–4998, 5084–5092, and 5756–5765. Raw taxable is ₹100.95238095 and raw half-tax is ₹2.52380952. The preview displays ₹100.95 taxable, ₹2.52 CGST, ₹2.52 SGST, and ₹106 Invoice Total; the print view shows 106.00 inclusive rate, 100.95 taxable unit rate and value, 2.52 each for CGST and SGST, 5.05 total tax in the HSN summary, and ₹106.00 Grand Total. `Math.round(106)` leaves no Round Off row. Rust's rational calculation gives the same amounts for this case, including the ₹105.99 sum of independently rounded components. No GST rounding changed.
+
+**Cleanup:** Uninstalled the test app, removed the Downloads fixture, stopped only the run-owned emulator, and removed disposable userdata, APK copies, signing key, and other scratch artifacts. The source APK and original AVD configuration were unchanged.
