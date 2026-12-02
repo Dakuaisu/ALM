@@ -239,6 +239,7 @@ impl Trial {
                 if self.owner {
                     html += &views::posting_review(
                         self.today()?,
+                        self.authority_name(),
                         self.posting.pending(role),
                         self.current
                             .as_ref()

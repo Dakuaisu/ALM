@@ -215,6 +215,26 @@ fn review_screen_amounts_equal_the_core_projection() {
 }
 
 #[test]
+fn owner_posting_names_the_authority_the_sale_goes_to() {
+    let mut fixture = fixture().expect("synthetic fixture");
+    let posting = review(&mut fixture);
+    let saved = draft().with_bill_date(Some(day()));
+    for (authority, absent) in [
+        ("by the REST authority (development)", "simulat"),
+        ("in the local simulation", "REST"),
+    ] {
+        let html =
+            views::posting_review(day(), authority, posting.pending(Role::Owner), Some(&saved));
+        assert!(
+            html.contains(&format!("to be posted {authority};")),
+            "{html}"
+        );
+        assert!(html.contains(">Confirm sale</button>"), "{html}");
+        assert!(!html.contains(absent), "{html}");
+    }
+}
+
+#[test]
 fn counter_lists_counts_and_recent_bills_without_amounts() {
     let mut fixture = fixture().expect("synthetic fixture");
     review(&mut fixture)

@@ -707,6 +707,11 @@ fn owner_review_in_rest_mode_names_item_lines_from_the_pulled_catalog() {
     trial.current = Some((draft.clone(), false));
     let review = trial.render("review").unwrap();
     assert!(review.contains("<b>Owner total"), "{review}");
+    assert!(
+        review.contains("to be posted by the REST authority (development);")
+            && !review.contains("Local Owner simulation"),
+        "{review}"
+    );
     for line in draft.lines() {
         let name = &catalog
             .iter()

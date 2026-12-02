@@ -71,7 +71,7 @@ pub fn tabs(active: &str) -> String {
         "godown" => ("Godown", "Simple list of what's stored in the godown"),
         "review" => (
             "Owner review",
-            "Review a saved Manager draft before local simulation",
+            "Review a saved Manager draft before posting",
         ),
         "sales" => ("Sales", "All cash memos & sale records"),
         "receipt" => (

@@ -120,11 +120,12 @@ pub fn review_screen(view: &ReviewView<'_>) -> String {
 
 pub fn posting_review(
     today: alm_core::BillDate,
+    authority: &str,
     posting: Option<&alm_core::confirmation::owner_billing::PostingReview>,
     saved: Option<&ProvisionalDraft>,
 ) -> String {
-    let mut html = String::from(
-        r#"<div class="card"><h3>Local Owner simulation</h3><p class="help">Development only. Owner prices can differ from the provisional draft. Confirming sends the sale through this device's outbox to the authority simulation; posted sales are kept by that simulation and shown from this device's projection.</p>"#,
+    let mut html = format!(
+        r#"<div class="card"><h3>Owner posting</h3><p class="help">Development only. Owner prices can differ from the provisional draft. Confirming sends the sale through this device's outbox to be posted {authority}; posted sales are shown from this device's projection.</p>"#,
     );
     let Some(saved) = saved else {
         return html + "<p>Save or reopen the Manager draft first.</p></div>";
@@ -143,7 +144,7 @@ pub fn posting_review(
         ) {
             let _ = write!(
                 html,
-                r#"<p>Draft #{} · {} · {} · Total <b>{}</b> · Paid (cash) <b>{}</b></p><button class="btn primary" data-action="sale_confirm" data-id="{}">Confirm simulated sale</button>"#,
+                r#"<p>Draft #{} · {} · {} · Total <b>{}</b> · Paid (cash) <b>{}</b></p><button class="btn primary" data-action="sale_confirm" data-id="{}">Confirm sale</button>"#,
                 review.draft().id().value(),
                 esc(customer(review.draft())),
                 date.display(),
