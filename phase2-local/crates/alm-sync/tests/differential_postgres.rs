@@ -12,7 +12,7 @@ use alm_sync::{Intent, Outcome};
 use differential::Pair;
 use differential::script::{
     Bill, CUSTOMER, For, LIME, MARKET, SODA, cash_day, count, crate_sale, crate_terms, mixed_sale,
-    on_device, on_hand, product, purchase, receipt, receive, sale,
+    on_device, on_hand, product, product_pack, purchase, receipt, receive, sale,
 };
 
 fn created(outcome: Option<Outcome>) -> u64 {
@@ -1086,6 +1086,71 @@ fn partial_po() {
     p.owner(
         "after close",
         &receive(&core, po, None, "2025-03-04", &[(1, 0), (1, 0)]),
+    );
+    p.finish();
+}
+
+/// Pcs/Packet (DEC-035): loose pieces of a pack of six, refused and allowed changes, a first declaration.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn pcs_per_packet() {
+    const SIX: u64 = 9;
+    let Some(mut p) = Pair::new("pcs_per_packet") else {
+        return;
+    };
+    let item = "Synthetic Six Pack";
+    p.owner("new pack 6", &product_pack(SIX, true, item, 6_000, 6));
+    let po = created(p.owner(
+        "po",
+        &purchase(
+            "Synthetic Wholesale",
+            "2025-03-01",
+            &[(item, Some(SIX), 5, 3_000)],
+        ),
+    ));
+    let core = p.core();
+    p.owner(
+        "receive",
+        &receive(&core, po, None, "2025-03-01", &[(5, 3_000)]),
+    );
+    let loose = [(SIX, 4, true)];
+    let template = created(p.owner(
+        "loose crate",
+        &crate_terms(None, "Loose Four", 4_000, &loose),
+    ));
+    p.owner(
+        "loose sale",
+        &crate_sale(31, template, 1, CUSTOMER, 0, 4_000, &loose),
+    );
+    assert!(
+        p.owner(
+            "pack 12 with pieces on hand",
+            &product_pack(SIX, false, item, 6_000, 12)
+        )
+        .is_none()
+    );
+    let core = p.core();
+    p.owner("count to zero", &count(&core, SIX, 0, None, "2025-03-02"));
+    p.owner(
+        "pack 12 at zero",
+        &product_pack(SIX, false, item, 6_600, 12),
+    );
+    let po = created(p.owner(
+        "po twelve",
+        &purchase(
+            "Synthetic Wholesale",
+            "2025-03-03",
+            &[(item, Some(SIX), 2, 3_000)],
+        ),
+    ));
+    let core = p.core();
+    p.owner(
+        "receive twelve",
+        &receive(&core, po, None, "2025-03-03", &[(2, 3_000)]),
+    );
+    p.owner(
+        "first declaration with stock",
+        &product_pack(LIME, false, "Synthetic Lime", 12_050, 6),
     );
     p.finish();
 }

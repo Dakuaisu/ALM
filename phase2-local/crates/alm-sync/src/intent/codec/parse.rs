@@ -87,6 +87,10 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
                 let (b, s) = t.split_once(':')?;
                 Some((parse_money(b)?, parse_money(s)?))
             })?,
+            pack: match f.get("pack") {
+                Some(pack) => Some(pack.parse().ok()?),
+                None => None,
+            },
         }),
         "productdel" => Intent::DeleteProduct { id: f.num("id")? },
         "supplier" => Intent::AddSupplier {

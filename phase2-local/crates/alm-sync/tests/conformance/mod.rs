@@ -405,6 +405,7 @@ fn product(id: u64, new: bool, item: &str, sell: i64) -> ProductTerms {
         sell: money(sell),
         reorder: Some(6),
         reviewed: None,
+        pack: None,
     }
 }
 
@@ -436,6 +437,7 @@ pub fn edit_product<A: SalesAuthority>(a: &mut A) {
             sell: money(sell),
             reorder: None,
             reviewed: Some(reviewed),
+            pack: None,
         })
     };
     let current = (w.buy, w.sell);

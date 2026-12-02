@@ -1268,6 +1268,7 @@ fn newly_received_products_are_billable_by_either_role() {
             sell,
             reorder: None,
             reviewed: None,
+            pack: None,
         }))
         .unwrap();
     let Outcome::Created(po) = trial

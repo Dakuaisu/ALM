@@ -164,6 +164,17 @@ pub fn product(
         sell: rs(sell),
         reorder: None,
         reviewed: was.map(|(b, s)| (rs(b), rs(s))),
+        pack: None,
+    })
+}
+
+pub fn product_pack(id: u64, new: bool, item: &str, sell: i64, pack: u32) -> Intent {
+    let Intent::SaveProduct(terms) = product(id, new, item, 3_000, sell, None) else {
+        unreachable!("product() saves a product")
+    };
+    Intent::SaveProduct(ProductTerms {
+        pack: std::num::NonZeroU32::new(pack),
+        ..terms
     })
 }
 

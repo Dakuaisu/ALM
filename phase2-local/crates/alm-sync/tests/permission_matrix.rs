@@ -184,6 +184,7 @@ fn every_intent() -> Vec<Intent> {
             sell: money(200),
             reorder: None,
             reviewed: None,
+            pack: None,
         }),
         Intent::DeleteProduct { id: 90 },
         Intent::AddSupplier {

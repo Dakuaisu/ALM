@@ -204,6 +204,8 @@ pub struct ProductTerms {
     pub reorder: Option<u32>,
     /// For an edit: the buy and sell rates the form was opened with.
     pub reviewed: Option<(Money, Money)>,
+    /// Pcs/Packet; `None` (a request from before the field) leaves the pack as it is.
+    pub pack: Option<std::num::NonZeroU32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

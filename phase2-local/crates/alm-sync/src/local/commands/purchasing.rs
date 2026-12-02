@@ -36,11 +36,10 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                 reorder_level: &reorder,
             };
             let failed = |error: alm_core::confirmation::ProductEntryError| {
-                error
-                    .duplicate_warning_text()
-                    .map_or_else(|| rejected(error), said)
+                error.warning_text().map_or_else(|| rejected(error), said)
             };
             entry.apply_text(&text).map_err(failed)?;
+            entry.packet_quantity = p.pack;
             fixture.save_product_entry(ROLE, &entry).map_err(failed)?;
             Ok(Outcome::Done)
         }

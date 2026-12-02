@@ -793,3 +793,120 @@ fn pulls_from_a_checkpoint_carry_only_the_changes() {
     assert_eq!(batch.role, Role::Manager);
     assert!(matches!(batch.rows, Some(PulledRows::Full { .. })));
 }
+
+/// Pcs/Packet (DEC-035): a pack of six counts pieces; a declared pack changes only at zero stock.
+#[test]
+fn pcs_per_packet_saved_through_the_authority_counts_pieces_and_guards_changes() {
+    let mut a = seeded();
+    let mut step = 0;
+    let mut submit = |a: &mut LocalAuthority, intent: &Intent| {
+        step += 1;
+        a.submit(Role::Owner, &request(&format!("pack-{step}")), intent)
+    };
+    let save = |pack: u32, new: bool| {
+        Intent::SaveProduct(alm_sync::ProductTerms {
+            id: 3,
+            new,
+            item: "Synthetic Six Pack".into(),
+            brand: String::new(),
+            buy: Money::from_minor_units(3_000),
+            sell: Money::from_minor_units(6_000),
+            reorder: None,
+            reviewed: None,
+            pack: NonZeroU32::new(pack),
+        })
+    };
+    let book = |a: &LocalAuthority| {
+        a.pull(Role::Owner, None)
+            .unwrap()
+            .snapshot
+            .unwrap()
+            .owner
+            .unwrap()
+            .book
+    };
+    let six = |a: &LocalAuthority| {
+        let book = book(a);
+        let product = book.products.iter().find(|p| p.id == 3).unwrap();
+        let terms = book.checkout_terms.iter().find(|t| t.0 == 3).copied();
+        (product.piece_qty, product.pack_size, terms.map(|t| t.1))
+    };
+
+    assert_eq!(submit(&mut a, &save(6, true)), Ok(Outcome::Done));
+    let Ok(Outcome::Created(po)) = submit(
+        &mut a,
+        &Intent::SavePurchaseOrder(alm_sync::PurchaseOrderTerms {
+            supplier: Some((None, "Synthetic Wholesale".into())),
+            date: Some(day()),
+            note: String::new(),
+            lines: vec![alm_sync::PurchaseLineTerms {
+                item: "Synthetic Six Pack".into(),
+                product: Some(3),
+                ordered: 5,
+                rate: Money::from_minor_units(3_000),
+            }],
+        }),
+    ) else {
+        panic!("the order is created")
+    };
+    let receive = Intent::ReceivePurchaseOrder {
+        po,
+        date: Some(day()),
+        today: day(),
+        lines: vec![(5, Money::from_minor_units(3_000))],
+        remaining: vec![5],
+    };
+    assert_eq!(submit(&mut a, &receive), Ok(Outcome::Done));
+    assert_eq!(six(&a), (30, 6, Some(6)));
+    let loose = [(3, 4, true)];
+    let Ok(Outcome::Created(template)) = submit(
+        &mut a,
+        &Intent::SaveCrate(alm_sync::CrateTerms {
+            id: None,
+            name: "Loose Four".into(),
+            price: Money::from_minor_units(4_000),
+            components: loose.to_vec(),
+        }),
+    ) else {
+        panic!("the crate is created")
+    };
+    let sold = submit(
+        &mut a,
+        &Intent::SellCrate(alm_sync::CrateSale {
+            draft: DraftId::new(41),
+            template,
+            quantity: 1,
+            customer: ("batch1-customer".into(), "Synthetic Customer".into()),
+            date: day(),
+            paid: Money::from_minor_units(0),
+            rate: Money::from_minor_units(4_000),
+            components: loose.to_vec(),
+        }),
+    );
+    assert!(matches!(sold, Ok(Outcome::Sale(_))), "{sold:?}");
+    assert_eq!(six(&a), (26, 6, Some(6)));
+
+    assert_eq!(
+        submit(&mut a, &save(12, false)),
+        Err(AuthorityError::Rejected(
+            alm_core::confirmation::PACKET_QUANTITY_WITH_STOCK.into()
+        ))
+    );
+    assert_eq!(six(&a), (26, 6, Some(6)));
+
+    let count = Intent::CountStock {
+        product: 3,
+        counted: 0,
+        fridge: None,
+        date: day(),
+        reason: Some("count".into()),
+        note: None,
+        on_hand: 4,
+        loose: Some(0),
+        on_hand_pieces: Some(26),
+        pack: Some(6),
+    };
+    assert_eq!(submit(&mut a, &count), Ok(Outcome::Done));
+    assert_eq!(submit(&mut a, &save(12, false)), Ok(Outcome::Done));
+    assert_eq!(six(&a), (0, 12, Some(12)));
+}

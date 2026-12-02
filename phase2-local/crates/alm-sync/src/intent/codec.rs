@@ -58,7 +58,7 @@ fn list<T>(items: &[T], item: impl Fn(&T) -> Vec<String>) -> String {
 pub(super) fn encode(intent: &Intent) -> Option<String> {
     Some(match intent {
         Intent::SaveProduct(p) => format!(
-            "product id={} new={} item={} brand={} buy={} sell={} reorder={} was={}",
+            "product id={} new={} item={} brand={} buy={} sell={} reorder={} was={}{}",
             p.id,
             u8::from(p.new),
             escape(&p.item),
@@ -66,7 +66,9 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
             money(p.buy),
             money(p.sell),
             opt(p.reorder, |r| r.to_string()),
-            opt(p.reviewed, |(b, s)| format!("{}:{}", money(b), money(s)))
+            opt(p.reviewed, |(b, s)| format!("{}:{}", money(b), money(s))),
+            p.pack
+                .map_or_else(String::new, |pack| format!(" pack={pack}"))
         ),
         Intent::DeleteProduct { id } => format!("productdel id={id}"),
         Intent::AddSupplier { name } => format!("supplier name={}", escape(name)),

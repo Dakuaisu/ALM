@@ -62,6 +62,7 @@ impl Trial {
             sell: pricing.sell(),
             reorder: entry.reorder_level,
             reviewed,
+            pack: None,
         }))?;
         self.products.form = None;
         self.message = format!("{} saved ✓", entry.item);

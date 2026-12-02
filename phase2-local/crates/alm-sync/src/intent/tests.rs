@@ -77,6 +77,7 @@ fn canonical_text_round_trips_and_rejects_other_text() {
                 Money::from_minor_units(3_000),
                 Money::from_minor_units(4_500),
             )),
+            pack: None,
         }),
         Intent::SetSupplierPrices {
             product: 3,
@@ -186,6 +187,37 @@ fn canonical_text_round_trips_and_rejects_other_text() {
         total: Money::from_minor_units(24_100),
     });
     assert_eq!(Outcome::parse(&outcome.canonical()), Some(outcome));
+}
+
+#[test]
+fn product_codec_keeps_older_saves_without_a_pack_and_round_trips_pcs_per_packet() {
+    let older = Intent::SaveProduct(ProductTerms {
+        id: 3,
+        new: true,
+        item: "Synthetic Six Pack".into(),
+        brand: String::new(),
+        buy: Money::from_minor_units(3_000),
+        sell: Money::from_minor_units(6_000),
+        reorder: None,
+        reviewed: None,
+        pack: None,
+    });
+    let text = older.canonical();
+    assert!(!text.contains("pack="), "{text}");
+    assert_eq!(Intent::parse(&text), Some(older.clone()));
+    assert!(crate::wire::command(&older).1.get("pack").is_none());
+
+    let Intent::SaveProduct(terms) = older else {
+        unreachable!()
+    };
+    let six = Intent::SaveProduct(ProductTerms {
+        pack: NonZeroU32::new(6),
+        ..terms
+    });
+    assert_eq!(six.canonical(), format!("{text} pack=6"));
+    assert_eq!(Intent::parse(&six.canonical()), Some(six.clone()));
+    assert_eq!(crate::wire::command(&six).1["pack"], 6);
+    assert_eq!(Intent::parse(&format!("{text} pack=0")), None);
 }
 
 #[test]
