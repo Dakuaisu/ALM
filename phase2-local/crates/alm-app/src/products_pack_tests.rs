@@ -1,0 +1,193 @@
+//! Products' Pcs/Packet field (the HTML's editProduct `packetQty`) through the app's own handlers.
+use std::collections::HashMap;
+
+use alm_core::confirmation::{PACKET_QUANTITY_INVALID, PACKET_QUANTITY_WITH_STOCK};
+use alm_core::{ProductId, Role};
+
+use crate::Trial;
+use crate::billing_tests::day;
+use crate::screen_tests::Root;
+
+pub(crate) const ITEM: &str = "Synthetic Six Pack";
+const DATE: &str = "2025-04-30";
+
+fn map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect()
+}
+
+pub(crate) fn form(pack: &str) -> crate::products::Form {
+    crate::products::Form {
+        item: ITEM.into(),
+        brand: String::new(),
+        buy: "30".into(),
+        margin: String::new(),
+        sell: "60".into(),
+        reorder: String::new(),
+        pack: pack.into(),
+        changed: String::new(),
+    }
+}
+
+/// Creates the product through Products with `pack`, receives five packets and sells a crate of
+/// four loose pieces, as the Owner does on the screens.
+pub(crate) fn sell_four_pieces_of_a_new_pack(trial: &mut Trial, pack: &str) -> ProductId {
+    let id = trial.posted.next_product_id(Role::Owner).unwrap();
+    trial.products.form = Some(trial.posted.begin_product_entry(Role::Owner, id).unwrap());
+    trial.product_save(&form(pack)).unwrap();
+    trial
+        .order_add(&crate::order::Line {
+            product: id.value().to_string(),
+            qty: "5".into(),
+        })
+        .unwrap();
+    trial.order_checkout().unwrap();
+    trial
+        .order_po(&crate::order::Po {
+            supplier: "Synthetic Wholesale".into(),
+            date: DATE.into(),
+            note: String::new(),
+            paste: String::new(),
+            intent: "save".into(),
+        })
+        .unwrap();
+    let owner = trial.projected().unwrap().snapshot.owner.unwrap();
+    let po = owner.purchase_orders.iter().map(|po| po.id).max().unwrap();
+    trial
+        .po_receive_save(map(&[
+            ("po", &po.to_string()),
+            ("date", DATE),
+            ("qty_0", "5"),
+            ("rate_0", "30"),
+        ]))
+        .unwrap();
+    trial.crate_form = Some(crate::views::CrateForm {
+        rows: vec![(String::new(), String::new(), String::new())],
+        ..Default::default()
+    });
+    let product = id.value().to_string();
+    trial
+        .crate_submit(map(&[
+            ("name", "Loose Four"),
+            ("price", "40"),
+            ("product_0", &product),
+            ("qty_0", "4"),
+            ("unit_0", "Piece"),
+            ("intent", "save"),
+        ]))
+        .unwrap();
+    let template = trial
+        .projected()
+        .unwrap()
+        .snapshot
+        .crates
+        .iter()
+        .find(|c| c.name == "Loose Four")
+        .unwrap()
+        .id;
+    crate::bill_entry::crate_row::sell_on_new_bill(
+        trial,
+        template,
+        "batch1-customer",
+        1,
+        DATE,
+        "0",
+    )
+    .unwrap();
+    id
+}
+
+#[test]
+fn pcs_per_packet_renders_with_one_and_saves_through_the_authority() {
+    let root = Root::new("products-pack");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = trial.posted.next_product_id(Role::Owner).unwrap();
+    trial.products.form = Some(trial.posted.begin_product_entry(Role::Owner, id).unwrap());
+
+    let blank = trial.render("products").unwrap();
+    trial.product_save(&form("6")).unwrap();
+
+    assert!(
+        blank.contains(r#"<label>Pcs/Packet <input class="inp num" id="product-pack" name="pack" inputmode="numeric" value="1"></label>"#),
+        "{blank}"
+    );
+    assert_eq!(trial.message, format!("{ITEM} saved ✓"));
+    assert_eq!(
+        trial
+            .posted
+            .open_physical_count(Role::Owner, id)
+            .unwrap()
+            .pack,
+        6
+    );
+    let list = trial.render("products").unwrap();
+    assert!(list.contains(r#"<th>Pack</th>"#), "{list}");
+    assert!(
+        list.contains(&format!(r#"<b>{ITEM}</b><div class="muted" style="font-size:11px"></div></td><td class="muted">× 6</td>"#)),
+        "{list}"
+    );
+}
+
+#[test]
+fn pcs_per_packet_is_prefilled_on_edit_and_kept_while_typing() {
+    let root = Root::new("products-pack-edit");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = trial.posted.next_product_id(Role::Owner).unwrap();
+    trial.products.form = Some(trial.posted.begin_product_entry(Role::Owner, id).unwrap());
+    trial.product_save(&form("6")).unwrap();
+
+    trial.products.form = Some(trial.posted.open_product_entry(Role::Owner, id).unwrap());
+    let edit = trial.render("products").unwrap();
+    let typing = trial
+        .product_preview(&crate::products::Form {
+            changed: "pack".into(),
+            ..form("")
+        })
+        .unwrap();
+
+    assert!(
+        edit.contains(r#"name="pack" inputmode="numeric" value="6""#),
+        "{edit}"
+    );
+    assert!(
+        typing.contains(r#"name="pack" inputmode="numeric" value="""#),
+        "{typing}"
+    );
+}
+
+#[test]
+fn pcs_per_packet_refuses_text_that_is_not_a_whole_number() {
+    let root = Root::new("products-pack-text");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = trial.posted.next_product_id(Role::Owner).unwrap();
+    trial.products.form = Some(trial.posted.begin_product_entry(Role::Owner, id).unwrap());
+
+    let refused = trial.product_save(&form("2.5"));
+
+    assert_eq!(refused, Err(PACKET_QUANTITY_INVALID.to_owned()));
+    assert!(trial.posted.open_product_entry(Role::Owner, id).is_err());
+}
+
+#[test]
+fn a_pack_of_six_sells_loose_pieces_and_refuses_a_new_pack_while_they_are_on_hand() {
+    let root = Root::new("products-pack-stock");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = sell_four_pieces_of_a_new_pack(&mut trial, "6");
+
+    let stock = trial.render("stock").unwrap();
+    trial.products.form = Some(trial.posted.open_product_entry(Role::Owner, id).unwrap());
+    let refused = trial.product_save(&form("12"));
+
+    assert!(stock.contains(ITEM) && stock.contains("4 + 2pc"), "{stock}");
+    assert_eq!(refused, Err(PACKET_QUANTITY_WITH_STOCK.to_owned()));
+    assert_eq!(
+        trial
+            .posted
+            .open_physical_count(Role::Owner, id)
+            .unwrap()
+            .on_hand_pieces,
+        26
+    );
+}

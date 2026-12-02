@@ -19,6 +19,8 @@ pub struct Form {
     pub margin: String,
     pub sell: String,
     pub reorder: String,
+    #[serde(default)]
+    pub pack: String,
     /// The price box the user typed in, sent by live forms (`_changed`).
     #[serde(default, rename = "_changed")]
     pub changed: String,
@@ -36,11 +38,10 @@ impl Trial {
             reorder_level: &form.reorder,
         };
         let failed = |error: alm_core::confirmation::ProductEntryError| {
-            error
-                .duplicate_warning_text()
-                .unwrap_or_else(|| refusal(error))
+            error.warning_text().unwrap_or_else(|| refusal(error))
         };
         entry.apply_text(&text).map_err(failed)?;
+        entry.apply_packet_quantity(&form.pack).map_err(failed)?;
         let (id, new) = entry.target();
         let reviewed = if new {
             None
@@ -62,9 +63,10 @@ impl Trial {
             sell: pricing.sell(),
             reorder: entry.reorder_level,
             reviewed,
-            pack: None,
+            pack: entry.packet_quantity,
         }))?;
         self.products.form = None;
+        self.products.pack = None;
         self.message = format!("{} saved ✓", entry.item);
         Ok(())
     }
@@ -83,16 +85,17 @@ impl Trial {
         } else if form.reorder.trim().is_empty() {
             entry.reorder_level = None;
         }
+        let pack = self.products.pack.insert(form.pack.clone());
         let changed = match form.changed.as_str() {
             "buy" => PriceField::Buy,
             "margin" => PriceField::Margin,
             "sell" => PriceField::Sell,
-            _ => return Ok(crate::views::product_form(entry)),
+            _ => return Ok(crate::views::product_form(entry, Some(pack))),
         };
         entry
             .preview_prices(&form.buy, &form.margin, &form.sell, changed)
             .map_err(|_| "Enter prices in rupees (up to two decimals).".to_owned())?;
-        Ok(crate::views::product_form(entry))
+        Ok(crate::views::product_form(entry, Some(pack)))
     }
 }
 
@@ -123,6 +126,7 @@ pub fn product_new(state: State<'_, AppState>) -> Result<String, String> {
                 .begin_product_entry(role, id)
                 .map_err(refusal)?,
         );
+        trial.products.pack = None;
         Ok(())
     })
 }
@@ -133,6 +137,7 @@ pub fn product_edit(state: State<'_, AppState>, id: IpcId) -> Result<String, Str
     with(&state, "products", |trial| {
         let role = trial.require_owner()?;
         trial.products.form = Some(trial.posted.open_product_entry(role, id).map_err(refusal)?);
+        trial.products.pack = None;
         Ok(())
     })
 }
@@ -172,6 +177,7 @@ impl Trial {
         let item = entry.item.clone();
         self.send(&alm_sync::Intent::DeleteProduct { id: id.value() })?;
         self.products.form = None;
+        self.products.pack = None;
         self.message = format!("{item} deleted ✓");
         Ok(None)
     }
@@ -181,6 +187,7 @@ impl Trial {
 pub fn product_close(state: State<'_, AppState>) -> Result<String, String> {
     with(&state, "products", |trial| {
         trial.products.form = None;
+        trial.products.pack = None;
         Ok(())
     })
 }

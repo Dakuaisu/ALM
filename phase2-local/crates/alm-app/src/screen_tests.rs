@@ -553,6 +553,7 @@ fn products_render_core_prices_margins_and_hide_them_from_the_manager() {
         margin: String::new(),
         sell: "".into(),
         reorder: "60".into(),
+        pack: String::new(),
         changed: String::new(),
     };
     trial.product_save(&form).unwrap();
@@ -941,6 +942,7 @@ fn products_margin_preview_comes_from_core() {
         margin: margin.into(),
         sell: sell.into(),
         reorder: String::new(),
+        pack: String::new(),
         changed: changed.into(),
     };
     let html = trial
@@ -1681,6 +1683,7 @@ fn product_live_preview_keeps_the_typed_name_brand_and_reorder_level() {
             margin: "0.00".into(),
             sell: "0.00".into(),
             reorder: "6".into(),
+            pack: String::new(),
             changed: "item".into(),
         })
         .unwrap();

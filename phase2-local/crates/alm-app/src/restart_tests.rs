@@ -27,6 +27,7 @@ fn product_form(item: &str, buy: &str, sell: &str) -> crate::products::Form {
         margin: String::new(),
         sell: sell.into(),
         reorder: "6".into(),
+        pack: String::new(),
         changed: String::new(),
     }
 }

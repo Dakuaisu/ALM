@@ -1,6 +1,6 @@
 //! Products: ALM_Business_Manager.html L7462–7580 (VIEWS.products) and the editProduct form
-//! (L7582–7950, name/brand/buy/sell/reorder only, inline). Rows, margin %, status and brand chips
-//! come from `product_list`; prices from `ProductEntry::pricing`.
+//! (L7582–7950, name/brand/buy/sell/Pcs/Packet/reorder only, inline). Rows, margin %, status and
+//! brand chips come from `product_list`; prices from `ProductEntry::pricing`.
 use std::fmt::Write as _;
 
 use alm_core::Role;
@@ -15,6 +15,8 @@ pub struct ProductsState {
     pub query: String,
     pub brand: Option<String>,
     pub form: Option<ProductEntry>,
+    /// Pcs/Packet as last typed, so a live preview does not replace a half-typed number.
+    pub pack: Option<String>,
 }
 
 pub fn products_screen(
@@ -29,7 +31,7 @@ pub fn products_screen(
     };
     let mut html = String::new();
     if let Some(form) = &state.form {
-        html += &edit_form(form);
+        html += &edit_form(form, state.pack.as_deref());
     }
     let _ = write!(
         html,
@@ -48,9 +50,9 @@ pub fn products_screen(
             esc(brand)
         );
     }
-    html += r#"</form><div class="tbl-wrap" style="max-height:60vh"><table><thead><tr><th>Product</th><th class="num">Buy</th><th class="num">Sell</th><th class="num">Margin</th><th class="num">Stock</th><th class="num">Actions</th></tr></thead><tbody>"#;
+    html += r#"</form><div class="tbl-wrap" style="max-height:60vh"><table><thead><tr><th>Product</th><th>Pack</th><th class="num">Buy</th><th class="num">Sell</th><th class="num">Margin</th><th class="num">Stock</th><th class="num">Actions</th></tr></thead><tbody>"#;
     if list.rows.is_empty() {
-        html += r#"<tr><td colspan="6"><div class="empty">🥤<br>No products</div></td></tr>"#;
+        html += r#"<tr><td colspan="7"><div class="empty">🥤<br>No products</div></td></tr>"#;
     }
     for row in &list.rows {
         let low = match row.status {
@@ -59,9 +61,10 @@ pub fn products_screen(
         };
         let _ = write!(
             html,
-            r#"<tr><td><b>{}</b><div class="muted" style="font-size:11px">{}</div></td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num"><span>{} pkt</span>{low}</td><td class="num"><button class="btn sm" data-action="product_edit" data-id="{}" aria-label="Edit {}">✎</button></td></tr>"#,
+            r#"<tr><td><b>{}</b><div class="muted" style="font-size:11px">{}</div></td><td class="muted">× {}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num"><span>{} pkt</span>{low}</td><td class="num"><button class="btn sm" data-action="product_edit" data-id="{}" aria-label="Edit {}">✎</button></td></tr>"#,
             esc(&row.item),
             esc(&row.brand),
+            row.stock.pack,
             money_r(row.buy),
             money_r(row.sell),
             row.margin_percent.as_deref().unwrap_or("—"),
@@ -74,15 +77,19 @@ pub fn products_screen(
 }
 
 /// The edit card alone, so a live price preview can replace just this fragment.
-pub fn product_form(form: &ProductEntry) -> String {
-    edit_form(form)
+pub fn product_form(form: &ProductEntry, pack: Option<&str>) -> String {
+    edit_form(form, pack)
 }
 
-fn edit_form(form: &ProductEntry) -> String {
+fn edit_form(form: &ProductEntry, pack: Option<&str>) -> String {
     let pricing = form.pricing();
     let reorder = form
         .reorder_level
         .map_or_else(String::new, |r| r.to_string());
+    let pack = pack.map_or_else(
+        || form.packet_quantity.map_or(1, |p| p.get()).to_string(),
+        esc,
+    );
     // The HTML asks "Delete <item>?" before removing; the second press confirms.
     let delete = if form.target().1 {
         String::new()
@@ -93,7 +100,7 @@ fn edit_form(form: &ProductEntry) -> String {
         )
     };
     format!(
-        r#"<div class="card" id="product-form" style="margin-bottom:14px"><h3>🥤 Product</h3><form data-action="product_save" data-payload="terms" data-live="product_preview" data-target="product-form"><div class="f2"><div><label>Item name * <input class="inp" id="product-item" name="item" value="{}"></label></div><div><label>Company / Brand <input class="inp" id="product-brand" name="brand" value="{}"></label></div></div><div class="f3"><div><label>Buy Rate ₹ <input class="inp num" id="product-buy" name="buy" inputmode="decimal" value="{}"></label></div><div><label>Margin ₹ <input class="inp num" id="product-margin" name="margin" inputmode="decimal" value="{}"></label></div><div><label>Sell Rate ₹ <input class="inp num" id="product-sell" name="sell" inputmode="decimal" value="{}"></label></div></div><div class="field"><label>Reorder level (pkt) <input class="inp num" id="product-reorder" name="reorder" inputmode="numeric" value="{reorder}"></label></div><div class="row" style="justify-content:flex-end">{delete}<button class="btn" type="button" data-action="product_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form></div>"#,
+        r#"<div class="card" id="product-form" style="margin-bottom:14px"><h3>🥤 Product</h3><form data-action="product_save" data-payload="terms" data-live="product_preview" data-target="product-form"><div class="f2"><div><label>Item name * <input class="inp" id="product-item" name="item" value="{}"></label></div><div><label>Company / Brand <input class="inp" id="product-brand" name="brand" value="{}"></label></div></div><div class="f3"><div><label>Buy Rate ₹ <input class="inp num" id="product-buy" name="buy" inputmode="decimal" value="{}"></label></div><div><label>Margin ₹ <input class="inp num" id="product-margin" name="margin" inputmode="decimal" value="{}"></label></div><div><label>Sell Rate ₹ <input class="inp num" id="product-sell" name="sell" inputmode="decimal" value="{}"></label></div></div><div class="f2"><div><label>Pcs/Packet <input class="inp num" id="product-pack" name="pack" inputmode="numeric" value="{pack}"></label></div><div><label>Reorder level (pkt) <input class="inp num" id="product-reorder" name="reorder" inputmode="numeric" value="{reorder}"></label></div></div><div class="row" style="justify-content:flex-end">{delete}<button class="btn" type="button" data-action="product_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form></div>"#,
         esc(&form.item),
         esc(&form.brand),
         pricing.buy().to_rupee_text(),

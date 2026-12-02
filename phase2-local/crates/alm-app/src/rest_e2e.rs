@@ -726,6 +726,47 @@ fn owner_review_in_rest_mode_names_item_lines_from_the_pulled_catalog() {
     }
 }
 
+/// Pcs/Packet through REST: a pack of six from Products sells loose pieces with no SQL insert.
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+fn a_pack_of_six_created_in_products_sells_loose_pieces_through_rest() {
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let root = Root::new("rest-pack");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    trial.set_owner(true).unwrap();
+
+    let id = crate::products_pack_tests::sell_four_pieces_of_a_new_pack(&mut trial, "6");
+
+    let stock = trial.render("stock").unwrap();
+    assert!(stock.contains("4 + 2pc"), "{stock}");
+    let book = trial.projected().unwrap().snapshot.owner.unwrap().book;
+    let product = book.products.iter().find(|p| p.id == id.value()).unwrap();
+    assert_eq!((product.piece_qty, product.pack_size), (26, 6));
+    assert!(
+        book.checkout_terms
+            .iter()
+            .any(|t| (t.0, t.1) == (id.value(), 6)),
+        "{:?}",
+        book.checkout_terms
+    );
+    trial.products.form = Some(trial.posted.open_product_entry(Role::Owner, id).unwrap());
+    assert_eq!(
+        trial.product_save(&crate::products_pack_tests::form("12")),
+        Err(alm_core::confirmation::PACKET_QUANTITY_WITH_STOCK.to_owned())
+    );
+}
+
 /// Real accounts on the device (opt-in): `ALM_REST_URL`, `ALM_GOTRUE_URL` and two GoTrue users
 /// on a freshly seeded database, `ALM_OWNER_EMAIL` and `ALM_MANAGER_EMAIL` (role in
 /// `app_metadata`), with the password in `ALM_TEST_PASSWORD`. The sign-in screen replaces the

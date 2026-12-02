@@ -42,6 +42,8 @@ mod navigation;
 mod order;
 mod outputs;
 mod products;
+#[cfg(test)]
+mod products_pack_tests;
 mod purchases;
 mod quantity_display;
 mod receipts;

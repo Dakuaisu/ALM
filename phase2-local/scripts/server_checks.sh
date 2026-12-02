@@ -145,6 +145,9 @@ ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
   suite -p alm-app --lib rest_e2e::two_devices_through_rest_see_the_same_posted_rows
 ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
   suite -p alm-app --lib rest_e2e::owner_review_in_rest_mode_names_item_lines_from_the_pulled_catalog
+seed
+ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
+  suite -p alm-app --lib rest_e2e::a_pack_of_six_created_in_products_sells_loose_pieces_through_rest
 for fixture in a b; do
   seed
   ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \

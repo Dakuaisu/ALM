@@ -19,6 +19,7 @@ fn stocked_product(trial: &mut Trial, sell: &str) -> ProductId {
             margin: String::new(),
             sell: sell.into(),
             reorder: String::new(),
+            pack: String::new(),
             changed: String::new(),
         })
         .unwrap();

@@ -225,6 +225,7 @@ fn saved_product_with_non_exact_tax_can_be_rendered_and_saved_as_a_draft() {
             margin: String::new(),
             sell: "1000".into(),
             reorder: String::new(),
+            pack: String::new(),
             changed: String::new(),
         })
         .unwrap();

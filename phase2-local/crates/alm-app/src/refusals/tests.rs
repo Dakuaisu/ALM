@@ -78,6 +78,8 @@ const VARIANTS: &[&str] = &[
     "InvalidFridgeCount",
     "MissingLoosePieces",
     "InvalidLoosePieces",
+    "InvalidPacketQuantity",
+    "PackChangeWithStock",
     "EmptyCart",
     "QuantityOutOfRange",
     "AmountOverflow",
@@ -152,6 +154,32 @@ fn physical_count_refusals_use_the_same_words_for_core_and_authority_errors() {
     ] {
         let rejected = AuthorityError::Rejected(reason.into());
         assert_eq!(crate::device::refused(&rejected), expected);
+    }
+}
+
+#[test]
+fn pcs_per_packet_refusals_read_the_same_from_the_core_the_simulation_and_sql() {
+    use alm_core::confirmation::{
+        PACKET_QUANTITY_INVALID, PACKET_QUANTITY_WITH_STOCK, ProductEntryError,
+    };
+
+    for (error, expected) in [
+        (
+            ProductEntryError::InvalidPacketQuantity,
+            PACKET_QUANTITY_INVALID,
+        ),
+        (
+            ProductEntryError::PackChangeWithStock,
+            PACKET_QUANTITY_WITH_STOCK,
+        ),
+    ] {
+        assert_eq!(user_message(&format!("{error:?}")), expected);
+        let simulation = AuthorityError::Rejected(expected.into());
+        let sql = AuthorityError::Rejected(format!("ALM05 invalid_terms: {expected}"));
+        for refusal in [simulation, sql] {
+            assert_eq!(crate::device::refused(&refusal), expected, "{refusal:?}");
+        }
+        assert_clean(expected, "Pcs/Packet");
     }
 }
 

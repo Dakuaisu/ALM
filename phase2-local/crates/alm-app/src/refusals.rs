@@ -29,6 +29,8 @@ fn wording(token: &str) -> Option<&'static str> {
         "InvalidCount" | "InvalidFridgeCount" => "Enter the counted quantity",
         "MissingLoosePieces" => ENTER_LOOSE,
         "InvalidLoosePieces" => INVALID_LOOSE,
+        "InvalidPacketQuantity" => alm_core::confirmation::PACKET_QUANTITY_INVALID,
+        "PackChangeWithStock" => alm_core::confirmation::PACKET_QUANTITY_WITH_STOCK,
         "InvalidCases" | "QuantityOutOfRange" => "Enter quantity (cases)",
         "InvalidReceipt" => "Enter at least one quantity to receive",
         "InvalidAmount" | "Invalid" | "InvalidPrice" => ENTER_AMOUNT,
@@ -125,6 +127,10 @@ fn reason(text: &str) -> Option<&'static str> {
         INVALID_LOOSE
     } else if text.contains("whole packs") {
         PIECES
+    } else if text.contains("pcs/packet can only change") {
+        alm_core::confirmation::PACKET_QUANTITY_WITH_STOCK
+    } else if text.contains("pcs/packet must be a whole number") {
+        alm_core::confirmation::PACKET_QUANTITY_INVALID
     } else if text.contains("stock") {
         "Not enough stock for this bill."
     } else if text.contains("customer") {
