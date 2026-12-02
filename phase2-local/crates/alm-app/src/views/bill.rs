@@ -2,8 +2,9 @@
 use std::fmt::Write as _;
 
 use alm_core::confirmation::ConfirmationFixture;
-use alm_core::confirmation::owner_billing::{BillingDirectory, NewBillCrate, NewBillPricing};
-use alm_core::provisional_preview::ProvisionalPreviewLine;
+use alm_core::confirmation::owner_billing::{
+    BillingDirectory, NewBillCrate, NewBillItem, NewBillPricing,
+};
 use alm_core::{DraftCustomer, ProvisionalDraft, Role};
 
 use crate::gst_print::{esc, inr};
@@ -69,7 +70,7 @@ pub fn bill_body(view: &BillView<'_>) -> String {
     html += r#"<div class="bill-line bill-labels"><div>Item</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#;
     match &pricing {
         Ok(pricing) => {
-            for (index, line) in pricing.items.lines.iter().enumerate() {
+            for (index, line) in pricing.items.iter().enumerate() {
                 item_row(&mut html, index + 1, line, true);
             }
         }
@@ -82,7 +83,18 @@ pub fn bill_body(view: &BillView<'_>) -> String {
             };
             if let Ok(names) = names {
                 for (index, line) in names.lines.iter().enumerate() {
-                    item_row(&mut html, index + 1, line, false);
+                    item_row(
+                        &mut html,
+                        index + 1,
+                        &NewBillItem {
+                            product_id: line.product_id,
+                            name: line.name.clone(),
+                            quantity: line.quantity,
+                            inclusive_unit_price: line.inclusive_unit_price,
+                            amount: line.amounts.inclusive,
+                        },
+                        false,
+                    );
                 }
             }
         }
@@ -242,9 +254,9 @@ fn header(html: &mut String, view: &BillView<'_>) {
     html.push_str("</div>");
 }
 
-fn item_row(html: &mut String, index: usize, line: &ProvisionalPreviewLine, priced: bool) {
+fn item_row(html: &mut String, index: usize, line: &NewBillItem, priced: bool) {
     let amount = if priced {
-        format!("<b>₹{}</b>", inr(line.amounts.inclusive))
+        format!("<b>₹{}</b>", inr(line.amount))
     } else {
         "—".to_owned()
     };
@@ -275,13 +287,13 @@ fn totals(html: &mut String, draft: &ProvisionalDraft, pricing: &NewBillPricing)
             rate.to_rupee_text()
         }
     );
-    let gst = &pricing.items.totals;
+    let gst = pricing.gst.as_ref().map(|preview| &preview.totals);
     let loading_row = (!pricing.loading.is_zero()).then_some(("Loading", pricing.loading));
     for (label, amount) in [
         Some(("Items total", pricing.items_total)),
-        (!mixed).then_some(("Taxable", gst.taxable)),
-        (!mixed).then_some(("CGST", gst.cgst)),
-        (!mixed).then_some(("SGST", gst.sgst)),
+        gst.filter(|_| !mixed).map(|gst| ("Taxable", gst.taxable)),
+        gst.filter(|_| !mixed).map(|gst| ("CGST", gst.cgst)),
+        gst.filter(|_| !mixed).map(|gst| ("SGST", gst.sgst)),
         loading_row,
         Some(("Bill Amount", pricing.total)),
     ]

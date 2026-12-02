@@ -2,6 +2,8 @@ use super::*;
 use alm_core::confirmation::owner_billing::{OwnerPosting, SaleTerms};
 use alm_core::{DraftCustomer, Money, Role};
 
+mod gross_rate_matrix;
+
 mod scratch_retry {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -207,4 +209,43 @@ fn live_quantity_returns_core_totals_fragment_and_marks_the_draft_unsaved() {
     assert!(trial.bill_live("1", "0").is_err());
     assert!(trial.bill_live("9", "1").is_err());
     assert_eq!(trial.authority.posted_count(), 0);
+}
+
+#[test]
+fn saved_product_with_non_exact_tax_can_be_rendered_and_saved_as_a_draft() {
+    let root = Root::new();
+    let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+    let id = trial.posted.next_product_id(Role::Owner).unwrap();
+    trial.products.form = Some(trial.posted.begin_product_entry(Role::Owner, id).unwrap());
+    trial
+        .product_save(&crate::products::Form {
+            item: "Synthetic Soda Case".into(),
+            brand: "Synthetic".into(),
+            buy: "700".into(),
+            margin: String::new(),
+            sell: "1000".into(),
+            reorder: String::new(),
+            changed: String::new(),
+        })
+        .unwrap();
+    trial.render("bill").unwrap();
+    trial.bill_add(id, NonZeroU32::MIN).unwrap();
+    let html = trial.render("bill").unwrap();
+    assert!(
+        html.contains("Bill Amount</span><b>₹1,000.00</b>"),
+        "{html}"
+    );
+    assert!(!html.contains("Totals unavailable"));
+    trial
+        .bill_header(header("batch1-customer", Intent::Save))
+        .unwrap();
+    let draft_id = trial.current.as_ref().unwrap().0.id();
+    drop(trial);
+    let mut reopened = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+    reopened.bill_open(draft_id).unwrap();
+    let html = reopened.render("bill").unwrap();
+    assert!(
+        html.contains("Bill Amount</span><b>₹1,000.00</b>"),
+        "{html}"
+    );
 }

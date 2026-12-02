@@ -2,7 +2,8 @@
 //! every row amount, the loading charge and the bill amount New Bill shows come from here.
 
 use crate::provisional_preview::{ProvisionalBillPreview, ProvisionalPreviewError};
-use crate::{Money, ProvisionalDraft};
+use crate::{Money, ProductId, ProvisionalDraft};
+use std::num::NonZeroU32;
 
 use super::super::{ConfirmationError, ConfirmationFixture, ProposedPayment, ReceiptMode, Review};
 use super::BillingDirectory;
@@ -15,9 +16,20 @@ pub struct NewBillCrate {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NewBillItem {
+    pub product_id: ProductId,
+    pub name: String,
+    pub quantity: NonZeroU32,
+    pub inclusive_unit_price: Money,
+    pub amount: Money,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewBillPricing {
-    /// The ordinary lines in draft order, with their GST breakdown.
-    pub items: ProvisionalBillPreview,
+    /// Ordinary gross lines in draft order.
+    pub items: Vec<NewBillItem>,
+    /// Exact GST breakdown, when representable; never required for ordinary billing.
+    pub gst: Option<ProvisionalBillPreview>,
     /// The crate rows in draft order.
     pub crates: Vec<NewBillCrate>,
     /// Packets charged for loading: the lines' quantities and the crates' component packets.
@@ -61,20 +73,42 @@ impl BillingDirectory {
         draft: &ProvisionalDraft,
     ) -> Result<NewBillPricing, NewBillPricingError> {
         let ordinary = ProvisionalDraft::new(draft.id(), draft.lines().to_vec());
-        let items = match catalog {
-            Some(catalog) => self.catalog_preview(catalog, &ordinary)?,
-            None => self.preview(authority, &ordinary)?,
+        let gst = match catalog {
+            Some(catalog) => self.catalog_preview(catalog, &ordinary).ok(),
+            None => self.preview(authority, &ordinary).ok(),
         };
+        let mut items = Vec::with_capacity(draft.lines().len());
+        for line in draft.lines() {
+            let id = line.product_id();
+            let (name, rate) = match catalog {
+                Some(catalog) => catalog
+                    .iter()
+                    .find(|row| row.id == id.value())
+                    .map(|row| (row.name.clone(), row.rate)),
+                None => self
+                    .provisional_terms(authority, id)
+                    .map(|(name, rate, _)| (name.to_owned(), rate)),
+            }
+            .ok_or(ProvisionalPreviewError::UnknownProduct(id))?;
+            let quantity = line.quantity();
+            let amount = rate
+                .minor_units()
+                .checked_mul(i64::from(quantity.get()))
+                .ok_or(ProvisionalPreviewError::Overflow)?;
+            items.push(NewBillItem {
+                product_id: id,
+                name,
+                quantity,
+                inclusive_unit_price: rate,
+                amount: Money::from_minor_units(amount),
+            });
+        }
         let mut crates_only = ProvisionalDraft::new(draft.id(), Vec::new());
         for row in draft.crate_rows() {
             crates_only.add_crate_row(row.clone());
         }
         let (rates, packs) = authority.crate_terms(&crates_only)?;
-        let mut prices: Vec<_> = items
-            .lines
-            .iter()
-            .map(|line| line.inclusive_unit_price)
-            .collect();
+        let mut prices: Vec<_> = items.iter().map(|line| line.inclusive_unit_price).collect();
         prices.extend(rates.iter().copied());
         let review = Review {
             draft: draft.clone(),
@@ -98,19 +132,21 @@ impl BillingDirectory {
                 amount: Money::from_minor_units(amount),
             });
         }
-        let items_total =
-            crates
-                .iter()
-                .try_fold(items.totals.inclusive.minor_units(), |sum, row| {
-                    sum.checked_add(row.amount.minor_units())
-                        .ok_or(ConfirmationError::Overflow)
-                })?;
+        let ordinary_total = items.iter().try_fold(0_i64, |sum, row| {
+            sum.checked_add(row.amount.minor_units())
+                .ok_or(ConfirmationError::Overflow)
+        })?;
+        let items_total = crates.iter().try_fold(ordinary_total, |sum, row| {
+            sum.checked_add(row.amount.minor_units())
+                .ok_or(ConfirmationError::Overflow)
+        })?;
         let loading = amounts.loading.minor_units();
         let total = items_total
             .checked_add(loading)
             .ok_or(ConfirmationError::Overflow)?;
         Ok(NewBillPricing {
             items,
+            gst,
             crates,
             packets: amounts.packets,
             exact_packets: amounts.exact_packets,
@@ -127,6 +163,60 @@ mod tests {
     use crate::confirmation::{ProductTerms, Role};
     use crate::{CrateComponent, CrateRow, DraftId, ProductId, SaleUnit};
     use std::num::NonZeroU32;
+
+    #[test]
+    fn ordinary_gross_pricing_accepts_a_non_exact_gst_split() {
+        let id = ProductId::new(2);
+        let mut authority =
+            ConfirmationFixture::new(ProductId::new(1), 0, Money::from_minor_units(0)).unwrap();
+        let mut form = authority.begin_product_entry(Role::Owner, id).unwrap();
+        form.item = "Synthetic product".into();
+        form.apply_price(crate::confirmation::ProductPriceInput::Buy(
+            Money::from_minor_units(70_000),
+        ))
+        .unwrap();
+        form.apply_price(crate::confirmation::ProductPriceInput::Sell(
+            Money::from_minor_units(100_000),
+        ))
+        .unwrap();
+        authority.save_product_entry(Role::Owner, &form).unwrap();
+        let directory = BillingDirectory {
+            customers: vec![],
+            products: vec![super::super::DirectoryProduct {
+                id,
+                name: "Synthetic product",
+                provisional_rate: Money::from_minor_units(100_000),
+                gst_basis_points: 1800,
+                pack_size: "",
+                uom: "",
+                packet_quantity: 1,
+                mrp: Some(Money::from_minor_units(120_000)),
+            }],
+        };
+        let draft = ProvisionalDraft::new(
+            DraftId::new(1),
+            vec![crate::DraftLine::new(id, NonZeroU32::MIN)],
+        );
+        let pricing = directory
+            .new_bill_pricing(&authority, None, &draft)
+            .unwrap();
+        assert_eq!(pricing.total, Money::from_minor_units(100_000));
+        assert_eq!(pricing.gst, None);
+        assert_eq!(
+            directory.preview(&authority, &draft),
+            Err(ProvisionalPreviewError::UnsupportedRounding)
+        );
+        let catalog = [crate::projection::ProjectedProduct {
+            id: id.value(),
+            name: "Synthetic product".into(),
+            rate: Money::from_minor_units(100_000),
+        }];
+        let manager = directory
+            .new_bill_pricing(&authority, Some(&catalog), &draft)
+            .unwrap();
+        assert_eq!(manager.total, Money::from_minor_units(100_000));
+        assert_eq!(manager.gst, None);
+    }
 
     #[test]
     fn fractional_crates_use_the_same_bill_rounding_in_review_and_new_bill() {

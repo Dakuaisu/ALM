@@ -11,7 +11,7 @@ pub use customer_book::{BalanceSide, CustomerBook, CustomerBookRow, CustomerFilt
 pub use directory::{
     BillingDirectory, CustomerContact, CustomerFormError, DirectoryCustomer, DirectoryProduct,
 };
-pub use new_bill::{NewBillCrate, NewBillPricing, NewBillPricingError};
+pub use new_bill::{NewBillCrate, NewBillItem, NewBillPricing, NewBillPricingError};
 
 /// One Owner-priced line of a saved draft: the catalog sell rate times the draft quantity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

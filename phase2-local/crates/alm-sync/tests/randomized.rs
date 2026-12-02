@@ -534,9 +534,8 @@ fn new_bill_invariant(run: &Run, draft: &alm_core::ProvisionalDraft, bill: &Post
     };
     let rows: i64 = pricing
         .items
-        .lines
         .iter()
-        .map(|l| l.amounts.inclusive.minor_units())
+        .map(|l| l.amount.minor_units())
         .chain(pricing.crates.iter().map(|c| c.amount.minor_units()))
         .sum();
     let half_packets = bill.half_packets();
