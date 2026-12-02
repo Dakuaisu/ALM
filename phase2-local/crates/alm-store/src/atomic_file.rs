@@ -1,14 +1,51 @@
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Writes and syncs a private sibling file before publishing it. An interrupted write can only
-/// leave an unreferenced stage; it cannot block a later writer or expose a partial final file.
+#[cfg(test)]
+#[path = "atomic_file_tests.rs"]
+mod tests;
+
+const LOCK_NAME: &str = ".alm-atomic.lock";
+
+/// Serializes cooperating app writers in this directory, then syncs a private sibling and
+/// publishes it by rename. External writers that ignore the advisory lock are not protected.
+/// The empty lock file must remain in place: unlinking it would split writers across inodes.
+/// A crash may leave an unreferenced stage, but never a blocking lock or partial final file.
 pub(crate) fn save(path: &Path, bytes: &[u8], create_only: bool) -> io::Result<()> {
+    save_with(path, create_only, |file| file.write_all(bytes))
+}
+
+fn save_with(
+    path: &Path,
+    create_only: bool,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let (stage, mut file) = loop {
+    if name == LOCK_NAME {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(parent.join(LOCK_NAME))?;
+    lock.lock()?;
+    if create_only {
+        match fs::symlink_metadata(path) {
+            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    let (stage, file) = loop {
         let mut staged_name = name.to_os_string();
         staged_name.push(format!(
             ".stage-{}-{}",
@@ -22,16 +59,36 @@ pub(crate) fn save(path: &Path, bytes: &[u8], create_only: bool) -> io::Result<(
             Err(error) => return Err(error),
         }
     };
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let mut stage = Stage {
+        path: stage,
+        armed: true,
+    };
+    let mut file = file;
+    let written = write(&mut file).and_then(|()| file.sync_all());
     drop(file);
-    let result = written.and_then(|()| {
-        if create_only {
-            // Atomic publication without replacing an existing archive.
-            fs::hard_link(&stage, path)
-        } else {
-            fs::rename(&stage, path)
+    written?;
+    fs::rename(&stage.path, path)?;
+    stage.armed = false;
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd"
+    ))]
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+struct Stage {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
         }
-    });
-    let _ = fs::remove_file(stage);
-    result
+    }
 }
