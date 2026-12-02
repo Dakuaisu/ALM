@@ -30,7 +30,9 @@ async function run(command, args) {
 // Shows a screen Rust rendered (or the error it refused with).
 async function show(pending) {
   try {
-    view.innerHTML = await pending;
+    const html = await pending;
+    collapseSearch();
+    view.innerHTML = html;
     const screen = view.querySelector("#screen-nav");
     nav.replaceChildren(screen.content);
     document.getElementById("ttl").textContent = screen.dataset.title;
@@ -198,7 +200,6 @@ async function live(form, input) {
 // visible viewport and the list opens upward when there is no room for it below the box.
 let openSearch = null;
 function place(input, list) {
-  openSearch = { input, list };
   if (input.scrollIntoView) input.scrollIntoView({ block: "center" });
   const viewport = window.visualViewport;
   if (!viewport || !input.getBoundingClientRect) return;
@@ -214,39 +215,71 @@ if (window.visualViewport && window.visualViewport.addEventListener) {
   });
 }
 
-// data-search inputs: ask Rust for matching options and list them under the box.
-async function search(input) {
-  const list = input.parentNode.querySelector(".autolist");
-  if (!list) return;
+function setExpanded(search, expanded) {
+  search.list.classList.toggle("show", expanded);
+  search.input.setAttribute("aria-expanded", String(expanded));
+  search.opener.setAttribute("aria-expanded", String(expanded));
+}
+
+function collapseSearch() {
+  if (!openSearch) return;
+  const search = openSearch;
+  openSearch = null;
+  clearTimeout(search.timer);
+  search.input.removeAttribute("aria-activedescendant");
+  setExpanded(search, false);
+  search.list.replaceChildren();
+}
+
+function highlight(search, index) {
+  search.list.children[search.active]?.setAttribute("aria-selected", "false");
+  search.active = index;
+  const option = search.list.children[index];
+  option.setAttribute("aria-selected", "true");
+  search.input.setAttribute("aria-activedescendant", option.id);
+  option.scrollIntoView({ block: "nearest" });
+}
+
+async function searchResults(search, direction) {
+  const { input, list, query } = search;
   try {
-    list.innerHTML = await invoke(input.dataset.search, { q: input.value, field: input.name });
-    list.classList.toggle("show", list.children.length > 0);
-    if (input.setAttribute) input.setAttribute("aria-expanded", String(list.children.length > 0));
-    if (list.children.length) place(input, list);
+    const html = await invoke(input.dataset.search, { q: query, field: input.name });
+    if (openSearch !== search) return;
+    if (!input.isConnected || input.value !== query || !html) return collapseSearch();
+    list.innerHTML = html;
+    const count = list.children.length;
+    if (!count) return collapseSearch();
+    for (let i = 0; i < count; i++) list.children[i].id = `${list.id}-option-${i}`;
+    setExpanded(search, true);
+    place(input, list);
+    if (direction) highlight(search, direction > 0 ? 0 : count - 1);
   } catch (error) {
+    if (openSearch !== search) return;
+    collapseSearch();
     note(String(error), true);
   }
 }
 
-// Options picked on pointerdown, so the click that follows does not pick them again; a click
-// alone (assistive technology, keyboard) picks.
-const picked = new WeakSet();
-
-// Hides a search list and marks its box collapsed.
-function collapse(list) {
-  list.classList.remove("show");
-  const input = list.id && document.querySelector && document.querySelector(`[aria-controls="${list.id}"]`);
-  if (input && input.setAttribute) input.setAttribute("aria-expanded", "false");
+function startSearch(input, { delay = 0, direction = 0 } = {}) {
+  collapseSearch();
+  const box = input.closest(".autobox");
+  const list = box.querySelector(".autolist");
+  const opener = box.querySelector("button[data-search-open]");
+  const search = { box, input, list, opener, query: input.value, active: -1 };
+  openSearch = search;
+  if (delay) search.timer = setTimeout(() => searchResults(search, direction), delay);
+  else return searchResults(search, direction);
 }
 
 // A picked option fills named fields of its form (data-fill is a query string), then
 // optionally submits the form with the option's data-submit intent.
 function pick(option) {
+  const search = openSearch;
+  if (!search || !search.list.contains(option)) return;
+  if (search.input.value !== search.query) return collapseSearch();
   const form = option.closest("form");
-  const list = option.closest(".autolist");
-  if (list) collapse(list);
-  picked.add(option);
-  if (!form) return;
+  if (document.activeElement === option) search.input.focus();
+  collapseSearch();
   for (const [name, value] of new URLSearchParams(option.dataset.fill)) {
     const box = form.elements.namedItem(name);
     if (box) box.value = value;
@@ -266,37 +299,64 @@ function pick(option) {
 
 function onInput(event) {
   const input = event.target;
-  const searching = Boolean(input.dataset && input.dataset.search);
-  const key = searching ? input : input.closest && input.closest("form[data-live]");
-  if (!key) return;
-  clearTimeout(timers.get(key));
-  timers.set(
-    key,
-    setTimeout(() => (searching ? search(input) : live(key, input)), searching ? 150 : 250),
-  );
+  if (input.dataset.search) return startSearch(input, { delay: 150 });
+  const form = input.closest("form[data-live]");
+  if (!form) return;
+  clearTimeout(timers.get(form));
+  timers.set(form, setTimeout(() => live(form, input), 250));
 }
 
-// Picks on pointerdown, like the HTML's onmousedown, so the box keeps focus and the list is
-// still there; preventDefault stops the click that follows.
-function onPointerDown(event) {
-  const option = event.target.closest && event.target.closest("[data-fill]");
-  if (option && option.dataset.fill != null) {
-    if (event.preventDefault) event.preventDefault();
-    return pick(option);
-  }
+function dismissOutside(target) {
+  if (openSearch && !openSearch.box.contains(target)) collapseSearch();
 }
 
-// A search box losing focus closes its list (after a pick has had its chance).
 function onFocusOut(event) {
-  const input = event.target;
-  if (!input.dataset || !input.dataset.search) return;
-  const list = input.parentNode && input.parentNode.querySelector(".autolist");
-  if (list) setTimeout(() => collapse(list), 150);
+  if (openSearch?.box.contains(event.target)) dismissOutside(event.relatedTarget);
+}
+
+function onSearchKey(event) {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+  const box = event.target.closest(".autobox");
+  if (!box) return;
+  const search = openSearch?.box === box ? openSearch : null;
+  if ((event.key === "Escape" || event.key === "Tab") && search) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (search.list.contains(event.target)) search.input.focus();
+    }
+    return collapseSearch();
+  }
+  if (event.shiftKey) return;
+  const input = box.querySelector("input[data-search]");
+  if (event.key === "Enter" && event.target === input && search?.active >= 0) {
+    event.preventDefault();
+    return pick(search.list.children[search.active].querySelector("button[data-fill]"));
+  }
+  const direction = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+  if (!direction) return;
+  event.preventDefault();
+  if (event.target !== input) input.focus();
+  if (!search?.list.children.length || search.query !== input.value) {
+    return startSearch(input, { direction });
+  }
+  const last = search.list.children.length - 1;
+  const next = search.active < 0 ? (direction > 0 ? 0 : last) : search.active + direction;
+  highlight(search, Math.min(last, Math.max(0, next)));
 }
 
 function onClick(event) {
-  const option = event.target.closest("[data-fill]");
-  if (option && option.dataset.fill != null) return picked.has(option) ? undefined : pick(option);
+  dismissOutside(event.target);
+  const option = event.target.closest("button[data-fill]");
+  if (option) return pick(option);
+  const opener = event.target.closest("button[data-search-open]");
+  if (opener?.dataset.searchOpen !== undefined) {
+    const input = opener.closest(".autobox").querySelector("input[data-search]");
+    opener.focus();
+    if (openSearch?.input === input && openSearch.query === input.value && openSearch.list.children.length) {
+      return collapseSearch();
+    }
+    return startSearch(input);
+  }
   const target = event.target.closest("button[data-action],button[data-copy]");
   if (target) return act(target);
 }
@@ -308,8 +368,12 @@ function onSubmit(event) {
 
 const app = document.getElementById("app");
 app.addEventListener("click", onClick);
-app.addEventListener("pointerdown", onPointerDown);
+app.addEventListener("pointerdown", (event) => dismissOutside(event.target));
+app.addEventListener("mousedown", (event) => {
+  if (event.target.closest("button[data-fill],button[data-search-open]")) event.preventDefault();
+});
 app.addEventListener("focusout", onFocusOut);
+app.addEventListener("keydown", onSearchKey);
 for (const root of [view, overlay]) {
   if (!root) continue;
   root.addEventListener("submit", onSubmit);

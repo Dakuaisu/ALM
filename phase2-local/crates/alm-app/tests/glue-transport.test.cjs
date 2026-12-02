@@ -58,7 +58,8 @@ function harness(invoke, { session = null } = {}) {
 }
 
 function button(action, id) {
-  return { target: { closest: () => ({ tagName: "BUTTON", dataset: { action, id } }) } };
+  const button = { tagName: "BUTTON", dataset: { action, id } };
+  return { target: { closest: (selector) => selector.includes("button[data-action]") ? button : null } };
 }
 
 for (const action of ["draft_open", "sale_confirm", "sale_cancel", "sale_restore"]) {

@@ -1775,52 +1775,57 @@ fn stock_adjust_dialog_sets_the_counted_on_hand_and_fridge_as_the_html() {
 }
 
 #[test]
-fn every_search_list_is_a_labelled_listbox_of_options() {
+fn every_search_list_has_a_labelled_opener_and_native_option_buttons() {
     let root = Root::new("a11y");
     let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
-    let combobox = |list: &str| {
-        format!(
+    let assert_widget = |html: &str, list: &str, subject: &str| {
+        assert!(html.contains(&format!(
             r#"role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="{list}""#
-        )
-    };
-    let listbox = |list: &str, label: &str| {
-        format!(r#"<div class="autolist" id="{list}" role="listbox" aria-label="{label}"></div>"#)
+        )), "combobox: {list}");
+        assert!(html.contains(&format!(
+            r#"<button class="btn sm" type="button" data-search-open aria-label="Browse {subject} suggestions" aria-controls="{list}" aria-expanded="false" aria-haspopup="listbox">Browse</button>"#
+        )), "opener: {list}");
+        assert_eq!(html.matches(&format!(
+            r#"<div class="autolist" id="{list}" role="listbox" aria-label="{subject} suggestions"></div>"#
+        )).count(), 1, "listbox: {list}");
     };
     let bill = trial.render("bill").unwrap();
-    for (list, label) in [
-        ("bill-customer-list", "Customer suggestions"),
-        ("bill-item-list", "Item suggestions"),
-    ] {
-        assert!(bill.contains(&combobox(list)), "{list}: {bill}");
-        assert!(bill.contains(&listbox(list, label)), "{list}");
-    }
+    assert_widget(&bill, "bill-customer-list", "Customer");
+    assert_widget(&bill, "bill-item-list", "Item");
     let receipt = trial.render("receipt").unwrap();
-    assert!(receipt.contains(&combobox("receipt-customer-list")));
-    assert!(receipt.contains(&listbox("receipt-customer-list", "Customer suggestions")));
+    assert_widget(&receipt, "receipt-customer-list", "Customer");
     let godown = trial.render("godown").unwrap();
-    assert!(godown.contains(&listbox("godown-item-list", "Item suggestions")));
-    trial.gst_form = Some(
-        trial
-            .posted
-            .new_gst_bill_fields(Role::Owner, day())
-            .unwrap(),
-    );
+    assert_widget(&godown, "godown-item-list", "Item");
+    let mut gst_fields = trial
+        .posted
+        .new_gst_bill_fields(Role::Owner, day())
+        .unwrap();
+    gst_fields.lines.push(gst_fields.lines[0].clone());
+    trial.gst_form = Some(gst_fields);
     let gst = trial.render("gstsales").unwrap();
-    assert!(gst.contains(&listbox("gst-customer-list", "Customer suggestions")));
-    assert!(gst.contains(&combobox("gst-item-list-0")));
-    assert!(gst.contains(&listbox("gst-item-list-0", "Item 1 suggestions")));
-    let options = trial.bill_customer_search("syn");
-    assert!(
-        options.contains(r#"<div role="option" aria-selected="false" tabindex="-1" aria-label="Synthetic Customer"#),
-        "{options}"
-    );
-    let items = trial.bill_item_search("lime");
-    assert!(
-        items.contains(
-            r#"role="option" aria-selected="false" tabindex="-1" aria-label="Synthetic Lime"#
-        ),
-        "{items}"
-    );
+    assert_widget(&gst, "gst-customer-list", "Customer");
+    assert_widget(&gst, "gst-item-list-0", "Item 1");
+    assert_widget(&gst, "gst-item-list-1", "Item 2");
+    let receipt_options = crate::views::receipt_customer_options(
+        &trial.posted,
+        &trial.directory,
+        Role::Owner,
+        None,
+        "",
+    )
+    .unwrap();
+    let items = trial.bill_item_search("");
+    for options in [
+        trial.bill_customer_search(""),
+        items.clone(),
+        receipt_options,
+        trial.gst_customer_options("").unwrap(),
+        trial.item_options("", "item_1", Some("fill")).unwrap(),
+        trial.item_options("", "item", None).unwrap(),
+    ] {
+        assert!(options.contains(r#"<div role="option" aria-selected="false"><button type="button" tabindex="-1" aria-label=""#), "{options}");
+        assert!(options.contains("</button></div>"), "{options}");
+    }
     // A pick adds the line (the HTML's pick fills it): the option submits the line form.
     assert!(
         items.contains(r#"data-fill="product=1&amp;product_q=Synthetic%20Lime" data-submit="add""#)

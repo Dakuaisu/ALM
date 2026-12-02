@@ -32,7 +32,7 @@ const fixture = `
     <label><input id="radio" type="radio" name="synthetic"> Radio</label>
   </div>
   <div class="autobox" style="width:200px"><div class="autolist show" role="listbox">
-    <div id="option" role="option" tabindex="-1" data-fill="synthetic=1">Synthetic option</div>
+    <div role="option" aria-selected="false"><button id="option" type="button" tabindex="-1" data-fill="synthetic=1">Synthetic option</button></div>
   </div></div>
   <div class="tbl-wrap" id="wrapped"><table><tbody><tr>
     <td style="min-width:1400px">Synthetic wide table</td>

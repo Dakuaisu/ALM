@@ -9,6 +9,8 @@ use alm_core::{DraftCustomer, ProvisionalDraft, Role};
 
 use crate::gst_print::{esc, inr};
 
+use super::widgets::search_popup;
+
 pub struct BillView<'a> {
     pub authority: &'a ConfirmationFixture,
     pub directory: &'a BillingDirectory,
@@ -106,7 +108,7 @@ pub fn bill_body(view: &BillView<'_>) -> String {
             .and_then(|pricing| pricing.crates.get(index));
         crate_line(&mut html, view, index, row, priced);
     }
-    html += r#"<form id="bill-item" class="bill-line" data-action="bill_add" data-payload="line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list" id="bill-item-q" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off"><input type="hidden" name="product" value=""><div class="autolist" id="bill-item-list" role="listbox" aria-label="Item suggestions"></div></div><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" name="quantity" inputmode="numeric" value="1" aria-label="New item quantity" required><span class="num muted">—</span><span></span></form>"#;
+    html += &item_picker();
     add_crate(&mut html, view.crates);
     html += "</div></div>";
     match pricing {
@@ -178,7 +180,7 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
         amount: a.subtotal,
     });
     crate_line(&mut html, view, 0, row, priced.as_ref());
-    html += r#"<form id="bill-item" class="bill-line" data-action="bill_add" data-payload="line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list" id="bill-item-q" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off"><input type="hidden" name="product" value=""><div class="autolist" id="bill-item-list" role="listbox" aria-label="Item suggestions"></div></div><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" name="quantity" inputmode="numeric" value="1" aria-label="New item quantity" required><span class="num muted">—</span><span></span></form>"#;
+    html += &item_picker();
     add_crate(&mut html, view.crates);
     html += "</div></div>";
     match amounts {
@@ -219,6 +221,13 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
     html + "</div>"
 }
 
+fn item_picker() -> String {
+    format!(
+        r#"<form id="bill-item" class="bill-line" data-action="bill_add" data-payload="line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list" id="bill-item-q" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off"><input type="hidden" name="product" value="">{}</div><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" name="quantity" inputmode="numeric" value="1" aria-label="New item quantity" required><span class="num muted">—</span><span></span></form>"#,
+        search_popup("bill-item-list", "Item")
+    )
+}
+
 fn header(html: &mut String, view: &BillView<'_>) {
     let id = view.draft.id().value();
     let status = if view.saved { "SAVED" } else { "UNSAVED" };
@@ -232,9 +241,10 @@ fn header(html: &mut String, view: &BillView<'_>) {
     };
     let _ = write!(
         html,
-        r#"<div class="card"><form id="bill-header" class="f3" data-action="bill_header" data-payload="header"><div class="autobox"><label for="bill-customer">Customer / Party</label><input id="bill-customer" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-customer-list" name="customer_q" data-search="bill_customer_search" placeholder="Search customer…" autocomplete="off" value="{}"><input type="hidden" name="customer" value="{}"><div class="autolist" id="bill-customer-list" role="listbox" aria-label="Customer suggestions"></div></div>"#,
+        r#"<div class="card"><form id="bill-header" class="f3" data-action="bill_header" data-payload="header"><div class="autobox"><label for="bill-customer">Customer / Party</label><input id="bill-customer" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-customer-list" name="customer_q" data-search="bill_customer_search" placeholder="Search customer…" autocomplete="off" value="{}"><input type="hidden" name="customer" value="{}">{}</div>"#,
         esc(name),
-        esc(selected)
+        esc(selected),
+        search_popup("bill-customer-list", "Customer")
     );
     let _ = write!(
         html,

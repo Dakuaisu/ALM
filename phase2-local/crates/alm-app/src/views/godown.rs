@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use alm_core::Role;
 use alm_core::confirmation::{ConfirmationFixture, ManualGodownError};
 
-use super::denied;
+use super::{denied, widgets::search_popup};
 use crate::gst_print::{esc, indian_digits};
 
 pub fn godown_screen(
@@ -18,8 +18,9 @@ pub fn godown_screen(
         Err(ManualGodownError::AccessDenied) => return Ok(denied("Godown")),
         Err(error) => return Err(error),
     };
-    let mut html = String::from(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">Add / update item</div><div class="help" style="margin-bottom:10px">Manual list — just so you always know what's lying in the godown. It is NOT connected to billing stock; update it whenever goods move in or out.</div><form data-action="godown_save" data-payload="terms" style="display:grid;grid-template-columns:2fr .8fr 1.4fr auto;gap:8px;align-items:end"><div class="autobox"><label>Item <input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="godown-item-list" name="item" data-search="godown_item_search" autocomplete="off" placeholder="Item…" required></label><div class="autolist" id="godown-item-list" role="listbox" aria-label="Item suggestions"></div></div><div><label>Qty (cases) <input class="inp num" name="cases" placeholder="cases" inputmode="numeric" required></label></div><div><label>Note <input class="inp" name="note" placeholder="note (optional, e.g. back rack)"></label></div><button class="btn primary" type="submit">＋ Save</button></form></div>"#,
+    let mut html = format!(
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">Add / update item</div><div class="help" style="margin-bottom:10px">Manual list — just so you always know what's lying in the godown. It is NOT connected to billing stock; update it whenever goods move in or out.</div><form data-action="godown_save" data-payload="terms" style="display:grid;grid-template-columns:2fr .8fr 1.4fr auto;gap:8px;align-items:end"><div class="autobox"><label>Item <input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="godown-item-list" name="item" data-search="godown_item_search" autocomplete="off" placeholder="Item…" required></label>{}</div><div><label>Qty (cases) <input class="inp num" name="cases" placeholder="cases" inputmode="numeric" required></label></div><div><label>Note <input class="inp" name="note" placeholder="note (optional, e.g. back rack)"></label></div><button class="btn primary" type="submit">＋ Save</button></form></div>"#,
+        search_popup("godown-item-list", "Item")
     );
     let _ = write!(
         html,

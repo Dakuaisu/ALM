@@ -27,6 +27,14 @@ pub fn modal(icon: &str, title: &str, close: &str, large: bool, body: &str) -> S
     )
 }
 
+pub(super) fn search_popup(id: &str, subject: &str) -> String {
+    let id = esc(id);
+    let subject = esc(subject);
+    format!(
+        r#"<button class="btn sm" type="button" data-search-open aria-label="Browse {subject} suggestions" aria-controls="{id}" aria-expanded="false" aria-haspopup="listbox">Browse</button><div class="autolist" id="{id}" role="listbox" aria-label="{subject} suggestions"></div>"#
+    )
+}
+
 /// One autocomplete option (`.autolist` row): picking it fills the named form fields and, with
 /// `submit`, submits the form with that intent.
 pub struct SearchOption<'a> {
@@ -72,7 +80,7 @@ pub fn search_options(options: &[SearchOption<'_>]) -> String {
         };
         let _ = write!(
             html,
-            r#"<div role="option" aria-selected="false" tabindex="-1" aria-label="{}" data-fill="{}"{submit}><span>{}</span>{sub}</div>"#,
+            r#"<div role="option" aria-selected="false"><button type="button" tabindex="-1" aria-label="{}" data-fill="{}"{submit}><span>{}</span>{sub}</button></div>"#,
             esc(&name),
             esc(&fill),
             esc(option.label)

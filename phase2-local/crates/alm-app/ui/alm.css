@@ -167,14 +167,15 @@ canvas{max-width:100%}
 .help{font-size:11.5px;color:var(--mut2);margin-top:4px;line-height:1.55}
 .kbd{background:var(--bg2);border:1px solid var(--line);border-radius:4px;padding:1px 6px;font-size:11px;color:var(--mut)}
 hr.sep{border:none;border-top:1px solid var(--line);margin:16px 0}
-.autobox{position:relative}
+.autobox{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 6px;align-items:end}
+.autobox > label[for]{grid-column:1/-1}
 .autolist{position:absolute;z-index:9;left:0;right:0;top:100%;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-sm);margin-top:4px;max-height:240px;overflow:auto;box-shadow:var(--sh);display:none}
 .autolist.show{display:block}
 .autolist.up{top:auto;bottom:100%;margin-top:0;margin-bottom:4px}
-.autolist div{padding:7px 11px;cursor:pointer;font-size:13px;display:flex;justify-content:space-between;gap:10px}
-.autolist div:hover,.autolist div.sel{background:var(--accent-weak);color:var(--brand2)}
-.autolist div small{color:var(--mut2)}
-.autolist div:hover small,.autolist div.sel small{color:var(--brand)}
+.autolist button{padding:7px 11px;cursor:pointer;font:inherit;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:start;border:0;background:transparent;color:inherit}
+.autolist button:hover,.autolist [aria-selected="true"] > button{background:var(--accent-weak);color:var(--brand2)}
+.autolist button small{color:var(--mut2)}
+.autolist button:hover small,.autolist [aria-selected="true"] small{color:var(--brand)}
 .navitem:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 /* ---- small screens (~phones). Everything below is scoped to <=760px so the desktop layout is untouched. ---- */
 @media(max-width:760px){

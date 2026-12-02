@@ -11,7 +11,11 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function element(extra = {}) {
   const listeners = {};
   const classes = new Set();
-  return {
+  return Object.defineProperties({
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) { delete this.attributes[name]; },
+    scrollIntoView() {},
     dataset: {},
     listeners,
     children: [],
@@ -30,8 +34,38 @@ function element(extra = {}) {
     prepend() {},
     querySelector: () => null,
     closest: () => null,
-    ...extra,
+  }, Object.getOwnPropertyDescriptors(extra));
+}
+
+function searchWidget(h, fields, fills = ["product=1"], form) {
+  const buttons = fills.map((fill) => element({ dataset: { fill } }));
+  const rows = buttons.map((button) => element({ querySelector: () => button }));
+  const list = element({
+    id: "test-list",
+    scrollHeight: 200,
+    set innerHTML(html) { this.html = html; this.children = rows; },
+    get innerHTML() { return this.html || ""; },
+    contains: (node) => buttons.includes(node) && list.children.length > 0,
+  });
+  const input = element({ ...fields, isConnected: true, focus() { h.document.activeElement = this; } });
+  const opener = element({ dataset: { searchOpen: "" }, focus() { h.document.activeElement = this; } });
+  const nodes = { "input[data-search]": input, "button[data-search-open]": opener, ".autolist": list };
+  const widget = element({
+    querySelector: (selector) => nodes[selector],
+    contains: (node) => node === input || node === opener || list.contains(node),
+  });
+  input.closest = (s) => s === ".autobox" ? widget : null;
+  opener.closest = (s) => s === "button[data-search-open]" ? opener : s === ".autobox" ? widget : null;
+  for (const button of buttons) {
+    button.closest = (s) => s === "form" ? form : s.includes("button[data-fill]") ? button : null;
+  }
+  const click = (target = opener) => h.ids.app.listeners.click({ target });
+  const key = (key, target = input) => {
+    const event = { target, key, preventDefault() { this.prevented = true; } };
+    const done = h.ids.app.listeners.keydown(event);
+    return { event, done };
   };
+  return { input, opener, list, rows, buttons, click, key };
 }
 
 function harness(responses, windowExtra = {}) {
@@ -140,26 +174,11 @@ test("data-live forms send their fields and the changed box, then replace only t
 });
 
 test("data-search inputs list Rust options and a pick fills fields then submits its intent", async () => {
-  const list = { innerHTML: "", children: [1], classList: element().classList };
   const h = harness({
-    bill_customer_search: "<div data-fill>opt</div>",
+    bill_customer_search: "<button data-fill>opt</button>",
     bill_header: "<p>bill</p>",
   });
-  const input = {
-    name: "customer_q",
-    value: "syn",
-    dataset: { search: "bill_customer_search" },
-    parentNode: { querySelector: () => list },
-  };
-  h.ids.view.listeners.input({ target: input });
-  await tick(200);
-  assert.deepEqual(
-    h.calls.find((c) => c.command === "bill_customer_search").args,
-    { q: "syn", field: "customer_q" },
-  );
-  assert.equal(list.innerHTML, "<div data-fill>opt</div>");
-  assert.equal(list.classList.contains("show"), true);
-
+  await tick(0);
   const boxes = { customer: { value: "" }, customer_q: { value: "syn" } };
   const appended = [];
   const form = {
@@ -173,15 +192,25 @@ test("data-search inputs list Rust options and a pick fills fields then submits 
       return values;
     },
   };
-  const option = {
-    dataset: { fill: "customer=batch1-customer&customer_q=Synthetic%20Customer", submit: "select" },
-    closest: (s) => (s === "form" ? form : s === ".autolist" ? list : option),
-  };
+  const { input, list, buttons: [option], click } = searchWidget(h, {
+    name: "customer_q", value: "syn", dataset: { search: "bill_customer_search" },
+    parentNode: element(),
+  }, ["customer=batch1-customer&customer_q=Synthetic%20Customer"], form);
+  option.dataset.submit = "select";
+  h.ids.view.listeners.input({ target: input });
+  await tick(200);
+  assert.deepEqual(h.calls.find((c) => c.command === "bill_customer_search").args,
+    { q: "syn", field: "customer_q" });
+  assert.equal(list.innerHTML, "<button data-fill>opt</button>");
+  assert.equal(list.classList.contains("show"), true);
   h.document.createElement = () => ({ setAttribute() {}, remove() { this.removed = true; } });
   let prevented = false;
-  await h.ids.app.listeners.pointerdown({ target: { closest: () => option }, preventDefault() { prevented = true; } });
+  h.ids.app.listeners.pointerdown({ target: option });
+  assert.equal(boxes.customer.value, "", "a touch scroll that starts on a result does not pick it");
+  h.ids.app.listeners.mousedown({ target: option, preventDefault() { prevented = true; } });
   assert.equal(prevented, true, "the box keeps focus");
-  assert.equal(h.ids.app.listeners.click({ target: { closest: () => option } }), undefined, "the click after a pick is ignored");
+  await click(option);
+  await click(option);
   assert.equal(boxes.customer.value, "batch1-customer");
   assert.equal(boxes.customer_q.value, "Synthetic Customer");
   const submit = h.calls.find((c) => c.command === "bill_header");
@@ -189,6 +218,7 @@ test("data-search inputs list Rust options and a pick fills fields then submits 
     header: { customer: "batch1-customer", customer_q: "Synthetic Customer", intent: "select" },
   });
   assert.equal(appended[0].removed, true, "temporary intent removed");
+  assert.equal(h.calls.filter((c) => c.command === "bill_header").length, 1);
 });
 
 test("data-copy writes the Rust-provided text to the clipboard", async () => {
@@ -202,14 +232,29 @@ test("data-copy writes the Rust-provided text to the clipboard", async () => {
   assert.equal(h.calls.at(-1).command, "godown_copy_text");
 });
 
-test("a search box losing focus closes its list", async () => {
-  const list = { classList: element().classList };
-  list.classList.add("show");
-  const h = harness({});
-  h.ids.app.listeners.focusout({
-    target: { dataset: { search: "x" }, parentNode: { querySelector: () => list } },
+test("Browse uses the current value without an input event", async () => {
+  const h = harness({ receipt_customer_search: "<button>Customer</button>" });
+  await tick(0);
+  const { input, list, opener, click } = searchWidget(h, {
+    name: "customer_q", value: "Syn", dataset: { search: "receipt_customer_search" },
   });
-  await tick(200);
+  await click();
+  assert.deepEqual(h.calls.find((c) => c.command === "receipt_customer_search"), {
+    command: "receipt_customer_search", args: { q: "Syn", field: "customer_q" },
+  });
+  assert.equal(list.classList.contains("show"), true);
+  assert.equal(input.attributes["aria-expanded"], "true");
+  assert.equal(opener.attributes["aria-expanded"], "true");
+});
+
+test("moving focus within a search widget keeps it open; leaving closes it", async () => {
+  const h = harness({ search: "match" });
+  await tick(0);
+  const { input, opener, list, click } = searchWidget(h, { dataset: { search: "search" } });
+  await click();
+  h.ids.app.listeners.focusout({ target: input, relatedTarget: opener });
+  assert.equal(list.classList.contains("show"), true);
+  h.ids.app.listeners.focusout({ target: opener, relatedTarget: null });
   assert.equal(list.classList.contains("show"), false);
 });
 
@@ -222,18 +267,17 @@ test("a search list opens upward when the on-screen keyboard leaves no room belo
       if (type === "resize") resize = fn;
     },
   };
-  const list = { innerHTML: "", children: [1], scrollHeight: 200, classList: element().classList };
-  const h = harness({ bill_item_search: "<div data-fill>opt</div>" }, { visualViewport: viewport });
+  const h = harness({ bill_item_search: "<button data-fill>opt</button>" }, { visualViewport: viewport });
+  await tick(0);
   const scrolled = [];
   let rect = { top: 330, bottom: 360 };
-  const input = {
+  const { input, list } = searchWidget(h, {
     name: "product_q",
     value: "lim",
     dataset: { search: "bill_item_search" },
-    parentNode: { querySelector: () => list },
     scrollIntoView: (options) => scrolled.push(options),
     getBoundingClientRect: () => rect,
-  };
+  });
   h.ids.view.listeners.input({ target: input });
   await tick(200);
   assert.equal(JSON.stringify(scrolled), JSON.stringify([{ block: "center" }]));
@@ -245,32 +289,59 @@ test("a search list opens upward when the on-screen keyboard leaves no room belo
 });
 
 test("a click alone picks an option (assistive technology) and the box reports its list", async () => {
-  const list = { innerHTML: "", children: [1], classList: element().classList, id: "bill-item-list" };
-  const attributes = {};
-  const h = harness({ bill_item_search: "<div role=\"option\" data-fill>opt</div>" });
-  const input = {
-    name: "product_q",
-    value: "lim",
-    dataset: { search: "bill_item_search" },
-    parentNode: { querySelector: () => list },
-    setAttribute: (name, value) => (attributes[name] = value),
-  };
-  h.document.querySelector = (selector) =>
-    selector === '[aria-controls="bill-item-list"]' ? input : null;
-  h.ids.view.listeners.input({ target: input });
-  await tick(200);
-  assert.equal(attributes["aria-expanded"], "true");
+  const h = harness({ item_search: "<button data-fill>opt</button>" });
+  await tick(0);
   const boxes = { product: { value: "" } };
   const form = { elements: { namedItem: (name) => boxes[name] } };
-  const option = {
-    dataset: { fill: "product=1" },
-    closest: (s) => (s === "form" ? form : s === ".autolist" ? list : option),
-  };
-  h.ids.app.listeners.click({ target: { closest: () => option } });
+  const { input, opener, list, buttons: [option], click } = searchWidget(h, {
+    name: "product_q", value: "lim", dataset: { search: "item_search" },
+  }, ["product=1"], form);
+  await click();
+  await click(option);
   assert.equal(boxes.product.value, "1");
   assert.equal(list.classList.contains("show"), false);
-  assert.equal(attributes["aria-expanded"], "false");
+  assert.equal(input.attributes["aria-expanded"], "false");
+  assert.equal(opener.attributes["aria-expanded"], "false");
 });
+
+test("arrows open and highlight, then Enter picks the active option without submitting the form", async () => {
+  const h = harness({ search: "two options" });
+  await tick(0);
+  const product = { value: "" };
+  const form = { elements: { namedItem: () => product } };
+  const { input, list, rows, key } = searchWidget(h, { dataset: { search: "search" } },
+    ["product=1", "product=2"], form);
+  await key("ArrowDown").done;
+  assert.equal(rows[0].attributes["aria-selected"], "true");
+  key("ArrowDown");
+  assert.equal(rows[0].attributes["aria-selected"], "false");
+  assert.equal(rows[1].attributes["aria-selected"], "true");
+  assert.equal(input.attributes["aria-activedescendant"], "test-list-option-1");
+  key("ArrowUp");
+  assert.equal(input.attributes["aria-activedescendant"], "test-list-option-0");
+  assert.equal(key("Enter").event.prevented, true);
+  assert.equal(product.value, "1");
+  assert.equal(list.classList.contains("show"), false);
+  assert.equal(input.attributes["aria-activedescendant"], undefined);
+  assert.equal(key("Enter").event.prevented, undefined, "a collapsed field keeps normal Enter behavior");
+});
+
+for (const dismiss of ["Escape", "outside pointer press", "focus leaving"]) {
+  test(`${dismiss} prevents a pending search response from reopening the list`, async () => {
+    let resolve;
+    const h = harness({ search: () => new Promise((done) => { resolve = done; }) });
+    await tick(0);
+    const { opener, list, click, key } = searchWidget(h, { dataset: { search: "search" } });
+    const pending = click();
+    if (dismiss === "Escape") assert.equal(key("Escape", opener).event.prevented, true);
+    else if (dismiss === "outside pointer press") h.ids.app.listeners.pointerdown({ target: element() });
+    else h.ids.app.listeners.focusout({ target: opener, relatedTarget: null });
+    resolve("late option");
+    await pending;
+    assert.equal(list.classList.contains("show"), false);
+    assert.equal(opener.attributes["aria-expanded"], "false");
+  });
+}
 
 test("file_pick shows the desktop answer, and on Android the bridge copies before file_picked", async () => {
   const click = (h, dataset) =>

@@ -6,6 +6,7 @@ use alm_core::Role;
 use alm_core::confirmation::{ConfirmationFixture, GstBillError, GstBillFields};
 
 use crate::gst_print::{esc, inr};
+use crate::views::widgets::search_popup;
 use crate::views::{CODE_INPUT, DIGITS_CODE_INPUT, EMAIL_INPUT};
 
 fn input(label: &str, name: &str, value: &str, extra: &str) -> String {
@@ -42,7 +43,8 @@ pub fn gst_form(
     );
     let _ = write!(
         html,
-        r#"<div class="autobox field"><label>Pick customer (optional — fills the fields below) <input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-customer-list" name="pick_q" data-search="gst_customer_search" placeholder="Search a saved customer to auto-fill…" autocomplete="off"></label><input type="hidden" name="pick" value=""><div class="autolist" id="gst-customer-list" role="listbox" aria-label="Customer suggestions"></div></div><div class="f2">{}{}</div><div class="field">{}</div><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="f2">{}<div><label>GST Invoice No <input class="inp" value="{}" readonly></label></div></div><div class="f2">{}{}</div><div class="field">{}</div><div class="f3">{}{}{}</div><div class="field">{}</div></div>"#,
+        r#"<div class="autobox field"><label>Pick customer (optional — fills the fields below) <input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-customer-list" name="pick_q" data-search="gst_customer_search" placeholder="Search a saved customer to auto-fill…" autocomplete="off"></label><input type="hidden" name="pick" value="">{}</div><div class="f2">{}{}</div><div class="field">{}</div><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="f2">{}<div><label>GST Invoice No <input class="inp" value="{}" readonly></label></div></div><div class="f2">{}{}</div><div class="field">{}</div><div class="f3">{}{}{}</div><div class="field">{}</div></div>"#,
+        search_popup("gst-customer-list", "Customer"),
         input("Customer Name *", "customer", &f.customer, ""),
         input(
             "GSTIN",
@@ -114,8 +116,9 @@ pub fn gst_form(
         let unit = select("", &format!("unit_{i}"), &line.unit, &["Case", "Piece"]);
         let _ = write!(
             html,
-            r#"<div style="{GRID};margin-bottom:7px"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-item-list-{i}" id="gst-item-{i}" name="item_{i}" data-search="gst_item_search" autocomplete="off" placeholder="Type item…" aria-label="Item {n}" value="{}"><div class="autolist" id="gst-item-list-{i}" role="listbox" aria-label="Item {n} suggestions"></div></div><input class="inp" name="hsn_{i}"{DIGITS_CODE_INPUT} aria-label="HSN {n}" value="{}">{unit}<input class="inp num" name="qty_{i}" inputmode="numeric" aria-label="Quantity {n}" value="{}"><input class="inp num" name="rate_{i}" inputmode="decimal" aria-label="Rate {n}" value="{}"><input class="inp num" name="gst_{i}" placeholder="auto" aria-label="GST % {n}" value="{}"><input class="inp num" name="pack_{i}" inputmode="numeric" aria-label="Pack {n}" value="{}"><span class="num">{amount}</span><button class="x" type="submit" name="intent" value="remove:{i}" aria-label="Remove line {n}">×</button></div>"#,
+            r#"<div style="{GRID};margin-bottom:7px"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-item-list-{i}" id="gst-item-{i}" name="item_{i}" data-search="gst_item_search" autocomplete="off" placeholder="Type item…" aria-label="Item {n}" value="{}">{}</div><input class="inp" name="hsn_{i}"{DIGITS_CODE_INPUT} aria-label="HSN {n}" value="{}">{unit}<input class="inp num" name="qty_{i}" inputmode="numeric" aria-label="Quantity {n}" value="{}"><input class="inp num" name="rate_{i}" inputmode="decimal" aria-label="Rate {n}" value="{}"><input class="inp num" name="gst_{i}" placeholder="auto" aria-label="GST % {n}" value="{}"><input class="inp num" name="pack_{i}" inputmode="numeric" aria-label="Pack {n}" value="{}"><span class="num">{amount}</span><button class="x" type="submit" name="intent" value="remove:{i}" aria-label="Remove line {n}">×</button></div>"#,
             esc(&line.item),
+            search_popup(&format!("gst-item-list-{i}"), &format!("Item {}", i + 1)),
             esc(&line.hsn),
             esc(&line.quantity),
             esc(&line.rate),
