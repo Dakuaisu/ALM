@@ -173,10 +173,13 @@ async function act(element, submitter) {
 
 // data-live forms: send the fields (plus the edited box's name) after typing pauses, then
 // replace only the data-target fragment, keeping focus and caret in the box being typed in.
+// A reply is dropped if the form was typed in after it was sent: that typing sends its own.
 const timers = new Map();
+const edits = new Map();
 async function live(form, input) {
   const command = form.dataset.live;
-  const current = () => command !== "gst_live" || form.isConnected;
+  const edit = edits.get(form);
+  const current = () => (command !== "gst_live" || form.isConnected) && edits.get(form) === edit;
   if (!current()) return;
   const values = fields(form);
   values._changed = input.name || "";
@@ -306,6 +309,7 @@ function onInput(event) {
   if (input.dataset.search) return startSearch(input, { delay: 150 });
   const form = input.closest("form[data-live]");
   if (!form) return;
+  edits.set(form, (edits.get(form) || 0) + 1);
   clearTimeout(timers.get(form));
   timers.set(form, setTimeout(() => live(form, input), 250));
 }

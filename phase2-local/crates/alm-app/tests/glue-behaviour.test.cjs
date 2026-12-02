@@ -173,6 +173,34 @@ test("data-live forms send their fields and the changed box, then replace only t
   assert.equal(target.outerHTML, '<div id="cash-system">new</div>');
 });
 
+test("a live response is dropped when the form was typed in while it was in flight", async () => {
+  const target = { outerHTML: "old" };
+  const pending = [];
+  const h = harness({ product_preview: (args) => new Promise((done) => pending.push({ args, done })) });
+  h.document.getElementById = ((get) => (id) => (id === "product-form" ? target : get(id)))(
+    h.document.getElementById,
+  );
+  const form = {
+    values: { item: "Syntheti" },
+    dataset: { live: "product_preview", target: "product-form", payload: "terms" },
+  };
+  const input = { name: "item", dataset: {}, closest: (s) => (s === "form[data-live]" ? form : null) };
+  h.ids.view.listeners.input({ target: input });
+  await tick(270);
+  assert.equal(pending.length, 1);
+  form.values = { item: "Synthetic Club" };
+  h.ids.view.listeners.input({ target: input });
+  pending[0].done('<form id="product-form">Syntheti</form>');
+  await tick(0);
+  assert.equal(target.outerHTML, "old", "the stale fragment would erase the newer typing");
+  await tick(270);
+  assert.equal(pending.length, 2);
+  assert.equal(pending[1].args.terms.item, "Synthetic Club");
+  pending[1].done('<form id="product-form">Synthetic Club</form>');
+  await tick(0);
+  assert.equal(target.outerHTML, '<form id="product-form">Synthetic Club</form>');
+});
+
 test("data-search inputs list Rust options and a pick fills fields then submits its intent", async () => {
   const h = harness({
     bill_customer_search: "<button data-fill>opt</button>",
