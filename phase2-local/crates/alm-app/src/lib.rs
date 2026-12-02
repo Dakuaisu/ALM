@@ -240,6 +240,7 @@ pub fn run() {
                 gst_sales::gst_new,
                 gst_sales::gst_edit,
                 gst_sales::gst_submit,
+                gst_sales::gst_live,
                 gst_sales::gst_back,
                 gst_sales::gst_cancel,
                 gst_sales::gst_delete,

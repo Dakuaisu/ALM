@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use crate::ipc::State;
-use alm_core::confirmation::{GstBillError, GstBillId, GstBillNumber, GstLineFields};
+use alm_core::confirmation::{
+    GstBillError, GstBillFields, GstBillId, GstBillNumber, GstLineFields,
+};
 
 use crate::{AppState, Trial, ipc::IpcId, refusal, with};
 
@@ -40,6 +42,11 @@ impl Trial {
     /// Copies the submitted text into the open form; core reads it on save.
     fn gst_apply(&mut self, mut terms: HashMap<String, String>) -> Result<String, String> {
         let form = self.gst_form.as_mut().ok_or("No GST invoice is open.")?;
+        Self::gst_apply_fields(form, &mut terms);
+        Ok(take(&mut terms, "intent"))
+    }
+
+    fn gst_apply_fields(form: &mut GstBillFields, terms: &mut HashMap<String, String>) {
         if terms
             .get("customer")
             .is_some_and(|customer| customer.trim() != form.customer.trim())
@@ -65,22 +72,21 @@ impl Trial {
             (&mut form.lr_no, "lr_no"),
             (&mut form.terms_delivery, "terms_delivery"),
         ] {
-            *field = take(&mut terms, key);
+            *field = take(terms, key);
         }
         for (i, line) in form.lines.iter_mut().enumerate() {
-            let item = take(&mut terms, &format!("item_{i}"));
+            let item = take(terms, &format!("item_{i}"));
             if item != line.item {
                 line.product = None;
             }
             line.item = item;
-            line.hsn = take(&mut terms, &format!("hsn_{i}"));
-            line.unit = take(&mut terms, &format!("unit_{i}"));
-            line.quantity = take(&mut terms, &format!("qty_{i}"));
-            line.rate = take(&mut terms, &format!("rate_{i}"));
-            line.gst = take(&mut terms, &format!("gst_{i}"));
-            line.packet_qty = take(&mut terms, &format!("pack_{i}"));
+            line.hsn = take(terms, &format!("hsn_{i}"));
+            line.unit = take(terms, &format!("unit_{i}"));
+            line.quantity = take(terms, &format!("qty_{i}"));
+            line.rate = take(terms, &format!("rate_{i}"));
+            line.gst = take(terms, &format!("gst_{i}"));
+            line.packet_qty = take(terms, &format!("pack_{i}"));
         }
-        Ok(take(&mut terms, "intent"))
     }
 
     pub(crate) fn gst_submit(
@@ -208,6 +214,18 @@ pub fn gst_submit(
 }
 
 #[tauri::command(async)]
+pub fn gst_live(
+    state: State<'_, AppState>,
+    mut terms: HashMap<String, String>,
+) -> Result<String, String> {
+    let trial = state.lock()?;
+    let role = trial.require_owner()?;
+    let mut form = trial.gst_form.clone().ok_or("No GST invoice is open.")?;
+    Trial::gst_apply_fields(&mut form, &mut terms);
+    Ok(crate::views::gst_totals(&trial.posted, role, &form))
+}
+
+#[tauri::command(async)]
 pub fn gst_back(state: State<'_, AppState>) -> Result<String, String> {
     with(&state, "gstsales", |trial| {
         trial.gst_form = None;
@@ -246,3 +264,6 @@ pub fn gst_customer_search(state: State<'_, AppState>, q: String) -> Result<Stri
     let trial = state.lock()?;
     trial.gst_customer_options(&q)
 }
+
+#[cfg(test)]
+mod tests;

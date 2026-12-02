@@ -113,7 +113,7 @@ pub fn opening() -> Result<Opening, String> {
             id: PRODUCT,
             name: ITEM,
             provisional_rate: SELL,
-            gst_basis_points: 1800,
+            gst_basis_points: 0,
             pack_size: "",
             uom: "Packet",
             packet_quantity: pack.get(),

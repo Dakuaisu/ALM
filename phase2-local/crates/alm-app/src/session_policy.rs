@@ -68,6 +68,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "gst_new"
         | "gst_edit"
         | "gst_submit"
+        | "gst_live"
         | "gst_back"
         | "gst_cancel"
         | "gst_delete"

@@ -175,11 +175,15 @@ async function act(element, submitter) {
 // replace only the data-target fragment, keeping focus and caret in the box being typed in.
 const timers = new Map();
 async function live(form, input) {
+  const command = form.dataset.live;
+  const current = () => command !== "gst_live" || form.isConnected;
+  if (!current()) return;
   const values = fields(form);
   values._changed = input.name || "";
   const args = form.dataset.payload ? { [form.dataset.payload]: values } : values;
   try {
-    const html = await invoke(form.dataset.live, args);
+    const html = await invoke(command, args);
+    if (!current()) return;
     const target = document.getElementById(form.dataset.target);
     if (!target) return;
     const focused = document.activeElement;
@@ -192,7 +196,7 @@ async function live(form, input) {
       if (caret != null && again.setSelectionRange) again.setSelectionRange(caret, caret);
     }
   } catch (error) {
-    note(String(error), true);
+    if (current()) note(String(error), true);
   }
 }
 
@@ -387,6 +391,12 @@ if (overlay) {
     if (close) act(close);
   });
 }
+
+app.addEventListener("change", (event) => {
+  const input = event.target;
+  if (input.dataset.search) return;
+  if (input.closest("form[data-live]")?.dataset.live === "gst_live") onInput(event);
+});
 
 // The device's local calendar date and its offset from UTC in minutes; Rust parses them and
 // owns every date and time rule.

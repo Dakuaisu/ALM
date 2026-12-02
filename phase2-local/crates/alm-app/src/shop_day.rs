@@ -171,6 +171,43 @@ mod tests {
     }
 
     #[test]
+    fn manager_saves_seeded_ordinary_and_loose_crate_draft_with_exact_totals() {
+        use crate::bill_entry::{Header, HeaderIntent};
+        use std::num::NonZeroU32;
+
+        let scratch = crate::screen_tests::Root::new("shop-day-draft-totals");
+        let run = Run::open(&scratch.0, "new").unwrap();
+        let path = run.root.clone();
+        let mut trial = crate::Trial::open_shop_day(&path, run).unwrap();
+        assert_eq!(trial.role(), Role::Manager);
+        trial.render("bill").unwrap();
+        trial
+            .bill_add(alm_sync::shop_day::PRODUCT, NonZeroU32::MIN)
+            .unwrap();
+        let crate_id = trial.bill_crates()[0].0;
+        trial.bill_crate_add(crate_id, NonZeroU32::MIN).unwrap();
+        let date = alm_sync::shop_day::day().unwrap().to_string();
+        trial
+            .bill_header(Header::new(
+                alm_sync::shop_day::CUSTOMER,
+                &date,
+                None,
+                HeaderIntent::Save,
+            ))
+            .unwrap();
+        let html = trial.render("bill").unwrap();
+        assert_eq!(
+            crate::total_invariant_tests::new_bill_amounts(&html),
+            (1700, 224, 1924)
+        );
+        let draft = &trial.current.as_ref().unwrap().0;
+        assert_eq!(
+            trial.drafts.reopen_draft(draft.id()).unwrap().as_ref(),
+            Some(draft)
+        );
+    }
+
+    #[test]
     fn reopening_requires_a_marked_unlocked_rehearsal_and_keeps_roles_separate() {
         let scratch = crate::screen_tests::Root::new("offline-shop-day");
         assert!(Run::open(&scratch.0, "reopen:../../ordinary").is_err());

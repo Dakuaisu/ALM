@@ -377,3 +377,44 @@ test("file_pick shows the desktop answer, and on Android the bridge copies befor
   await click(closed, { action: "file_pick", q: "backup" });
   assert.equal(closed.calls.length, before + 1, "a closed dialog sends nothing more");
 });
+
+for (const { field, name, live, search, refresh, input = false, close = false } of [
+  { field: "GST quantity", name: "qty_0", live: "gst_live", refresh: true },
+  { field: "GST quantity", name: "qty_0", live: "gst_live", refresh: true, input: true },
+  { field: "GST autocomplete", name: "item_0", live: "gst_live", search: "gst_item_search", refresh: false },
+  { field: "Cash Book amount", name: "cash", live: "cash_live", refresh: false },
+  { field: "a GST quantity before closing the editor", name: "qty_0", live: "gst_live", refresh: false, close: true },
+]) {
+  const events = input ? "input followed by change" : "change without input";
+  const outcome = refresh ? "refreshes the GST preview once" : "sends no command";
+  test(`${events} on ${field} ${outcome}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const before = '<div id="gst-totals">₹120.00</div>';
+    const preview = '<div id="gst-totals">₹240.00</div>';
+    const h = harness({ start: "<p>GST form</p>", gst_live: preview });
+    const totals = { outerHTML: before };
+    h.ids["gst-totals"] = totals;
+    const form = {
+      isConnected: true,
+      values: { qty_0: "2", rate_0: "120", gst_0: "0" },
+      dataset: { live, target: "gst-totals", payload: "terms" },
+    };
+    const target = { name, dataset: { search }, closest: (s) => (s === "form[data-live]" ? form : null) };
+
+    if (input) {
+      h.ids.view.listeners.input({ type: "input", target });
+      t.mock.timers.tick(100);
+    }
+    h.ids.app.listeners.change?.({ type: "change", target });
+    if (close) form.isConnected = false;
+    t.mock.timers.runAll();
+    await new Promise(setImmediate);
+
+    assert.deepEqual(h.calls.slice(1), refresh ? [{
+      command: "gst_live",
+      args: { terms: { qty_0: "2", rate_0: "120", gst_0: "0", _changed: "qty_0" } },
+    }] : []);
+    assert.equal(totals.outerHTML, refresh ? preview : before);
+    assert.equal(h.view.innerHTML, "<p>GST form</p>");
+  });
+}

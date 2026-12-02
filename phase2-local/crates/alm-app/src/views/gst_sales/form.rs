@@ -39,7 +39,7 @@ pub fn gst_form(
     f: &GstBillFields,
 ) -> Result<String, GstBillError> {
     let mut html = String::from(
-        r#"<div style="max-width:1050px;margin:0 auto"><div class="help" style="margin-bottom:10px">Fill this GST bill yourself. It is not linked to stock or customer credit — it only produces a GST tax invoice to print or save as PDF.</div><form data-action="gst_submit" data-payload="terms"><div class="card">"#,
+        r#"<div style="max-width:1050px;margin:0 auto"><div class="help" style="margin-bottom:10px">Fill this GST bill yourself. It is not linked to stock or customer credit — it only produces a GST tax invoice to print or save as PDF.</div><form data-action="gst_submit" data-payload="terms" data-live="gst_live" data-target="gst-totals"><div class="card">"#,
     );
     let _ = write!(
         html,
@@ -128,6 +128,13 @@ pub fn gst_form(
         );
     }
     html += "</div></div>";
+    html += &gst_totals(fixture, role, f);
+    Ok(
+        html + r#"<div class="card"><div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-action="gst_back">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save GST Invoice</button></div></div></form></div>"#
+    )
+}
+
+pub(crate) fn gst_totals(fixture: &ConfirmationFixture, role: Role, f: &GstBillFields) -> String {
     let lines: Result<Vec<_>, _> = f
         .lines
         .iter()
@@ -136,7 +143,9 @@ pub fn gst_form(
     let totals = lines.and_then(|lines| {
         fixture.gst_bill_form(role, &fixture.gst_bill_draft(role, f, &lines, 0)?)
     });
-    html += r#"<div class="card"><div style="min-width:280px;margin-left:auto">"#;
+    let mut html = String::from(
+        r#"<div id="gst-totals" class="card"><div style="min-width:280px;margin-left:auto">"#,
+    );
     match totals {
         Ok(t) => {
             for (label, value) in [
@@ -160,7 +169,5 @@ pub fn gst_form(
             );
         }
     }
-    Ok(
-        html + r#"</div></div><div class="card"><div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-action="gst_back">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save GST Invoice</button></div></div></form></div>"#
-    )
+    html + "</div></div>"
 }
