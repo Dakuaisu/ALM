@@ -29,6 +29,7 @@ impl ProductEntry {
             reorder_level: None,
             tax: ProductTaxOverrides::default(),
             supplier_prices,
+            packet_quantity: Some(std::num::NonZeroU32::MIN),
         }
     }
 

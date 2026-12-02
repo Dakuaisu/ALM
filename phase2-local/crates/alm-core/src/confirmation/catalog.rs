@@ -35,7 +35,10 @@ pub use physical_count::{
 pub use piece_accounting::StockQuantity;
 pub use pricing::{ProductPriceInput, ProductPricing};
 use product_entry::ProductDetails;
-pub use product_entry::{ProductEntry, ProductEntryError, ProductTaxOverrides, ResolvedProductTax};
+pub use product_entry::{
+    PACKET_QUANTITY_INVALID, PACKET_QUANTITY_WITH_STOCK, ProductEntry, ProductEntryError,
+    ProductTaxOverrides, ResolvedProductTax,
+};
 pub use product_list::{PriceField, ProductList, ProductListRow, ProductText};
 pub use reorder::{ReorderError, ReorderRow, ReorderStatus};
 pub use stock_list::{StockList, StockListRow, StockStatus};

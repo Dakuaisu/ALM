@@ -1,11 +1,17 @@
+use std::num::NonZeroU32;
+
 use super::{Product, ProductPriceInput, ProductPricing};
-use crate::confirmation::{ConfirmationError, ConfirmationFixture, gst_defaults};
+use crate::confirmation::{ConfirmationError, ConfirmationFixture, ProductTerms, gst_defaults};
 use crate::{Money, ProductId, Role};
 
 mod settings;
 mod supplier_prices;
 
 use supplier_prices::SupplierPriceDraft;
+
+pub const PACKET_QUANTITY_INVALID: &str = "Pcs/Packet must be a whole number.";
+/// DEC-035: stock on hand keeps the pack it came in, so a declared pack changes only at zero.
+pub const PACKET_QUANTITY_WITH_STOCK: &str = "Pcs/Packet can only change when this product has no stock on hand (stock keeps the pack size it came in).";
 
 /// Overrides in basis points; `None` means automatic, not zero.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -40,6 +46,8 @@ pub enum ProductEntryError {
     DuplicateName {
         existing: String,
     },
+    InvalidPacketQuantity,
+    PackChangeWithStock,
     Catalog(ConfirmationError),
 }
 
@@ -54,7 +62,17 @@ impl ProductEntryError {
             | Self::ProductIdInUse
             | Self::ProductInUse
             | Self::ItemNameRequired
+            | Self::InvalidPacketQuantity
+            | Self::PackChangeWithStock
             | Self::Catalog(_) => None,
+        }
+    }
+
+    pub fn warning_text(&self) -> Option<String> {
+        match self {
+            Self::InvalidPacketQuantity => Some(PACKET_QUANTITY_INVALID.to_owned()),
+            Self::PackChangeWithStock => Some(PACKET_QUANTITY_WITH_STOCK.to_owned()),
+            other => other.duplicate_warning_text(),
         }
     }
 }
@@ -76,9 +94,34 @@ pub struct ProductEntry {
     pub reorder_level: Option<u32>,
     pub tax: ProductTaxOverrides,
     supplier_prices: SupplierPriceDraft,
+    /// Pcs/Packet to save; `None` (a request from before the field) leaves the pack alone.
+    pub packet_quantity: Option<NonZeroU32>,
 }
 
 impl ProductEntry {
+    /// `+pq.value || 1` for blank and 0; other non-whole text is refused, not stored as a pack.
+    ///
+    /// # Errors
+    /// [`ProductEntryError::InvalidPacketQuantity`], leaving the entry unchanged.
+    pub fn apply_packet_quantity(&mut self, text: &str) -> Result<(), ProductEntryError> {
+        // The authority keeps the pack in a Postgres integer.
+        const LARGEST: u32 = 2_147_483_647;
+        let text = text.trim();
+        let pieces = if text.is_empty() {
+            1
+        } else if text.bytes().all(|b| b.is_ascii_digit()) {
+            text.parse::<u32>()
+                .ok()
+                .filter(|&pieces| pieces <= LARGEST)
+                .ok_or(ProductEntryError::InvalidPacketQuantity)?
+                .max(1)
+        } else {
+            return Err(ProductEntryError::InvalidPacketQuantity);
+        };
+        self.packet_quantity = NonZeroU32::new(pieces);
+        Ok(())
+    }
+
     /// The product this form edits, and whether it is new.
     pub const fn target(&self) -> (ProductId, bool) {
         match self.target {
@@ -194,7 +237,7 @@ impl ConfirmationFixture {
             .ok_or(ProductEntryError::ProductNotFound)?;
         let target = Target::Existing(id);
         let supplier_prices = self.product_quote_draft(id);
-        Ok(match &product.details {
+        let mut entry = match &product.details {
             Some(details) => ProductEntry {
                 target,
                 item: details.item.clone(),
@@ -204,9 +247,49 @@ impl ConfirmationFixture {
                 reorder_level: Some(details.reorder_level),
                 tax: details.tax.clone(),
                 supplier_prices,
+                packet_quantity: None,
             },
             None => ProductEntry::blank(target, product.pricing, supplier_prices),
-        })
+        };
+        entry.packet_quantity = Some(product.pack);
+        Ok(entry)
+    }
+
+    /// DEC-035: a first declaration converts the packets on hand; later, only zero stock changes.
+    fn packet_terms(&self, form: &ProductEntry) -> Result<Option<ProductTerms>, ProductEntryError> {
+        let Some(pack) = form.packet_quantity else {
+            return Ok(None);
+        };
+        let (id, current, pieces) = match form.target {
+            Target::New(id) => (id, NonZeroU32::MIN, 0),
+            Target::Existing(id) => {
+                let product = self
+                    .catalog
+                    .products
+                    .get(&id.value())
+                    .ok_or(ProductEntryError::ProductNotFound)?;
+                (id, product.pack, product.stock)
+            }
+        };
+        if pack == current {
+            return Ok(None);
+        }
+        if pieces != 0 && self.checkout_products.contains_key(&id.value()) {
+            return Err(ProductEntryError::PackChangeWithStock);
+        }
+        let sell = form.pricing.sell();
+        let size = i64::from(pack.get());
+        let piece = sell
+            .minor_units()
+            .checked_add(size / 2)
+            .filter(|_| sell.minor_units() >= 0)
+            .ok_or(ProductEntryError::Catalog(ConfirmationError::InvalidAmount))?
+            / size;
+        Ok(Some(ProductTerms {
+            pack,
+            piece_price: Money::from_minor_units(piece),
+            case_price: sell,
+        }))
     }
 
     pub fn save_product_entry(
@@ -243,6 +326,7 @@ impl ConfirmationFixture {
                 hsn: form.tax.hsn().map(str::to_owned),
             },
         };
+        let terms = self.packet_terms(form)?;
         match form.target {
             Target::New(id) => {
                 if self.catalog.products.contains_key(&id.value()) {
@@ -262,11 +346,19 @@ impl ConfirmationFixture {
                     item: item.to_owned(),
                     buy_rate: form.pricing.buy(),
                 })
-                .map_err(ProductEntryError::Catalog)
+                .map_err(ProductEntryError::Catalog)?;
+                terms.map_or(Ok(()), |terms| {
+                    self.set_checkout_product(id, terms)
+                        .map_err(ProductEntryError::Catalog)
+                })
             }
             Target::Existing(id) => {
                 if form.pricing.sell().minor_units() < 0 {
                     return Err(ProductEntryError::Catalog(ConfirmationError::InvalidAmount));
+                }
+                if let Some(terms) = terms {
+                    self.set_checkout_product(id, terms)
+                        .map_err(ProductEntryError::Catalog)?;
                 }
                 let revision = self
                     .terms_revision
