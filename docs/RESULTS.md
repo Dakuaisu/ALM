@@ -3925,3 +3925,19 @@ Setting the development authority to `http://127.0.0.1:3000` and `http://127.0.0
 **Tests:** core 6, built-in simulation 1, request text 1, app screens 4 and refusal wording 1. The new pgTAP file passes 25/25; differential scenario `pcs_per_packet` keeps the built-in simulation and Postgres identical, and the REST end-to-end test creates a pack of six through Products, receives five packets and sells a crate of four loose pieces: Stock reads `4 + 2pc` with no SQL insert.
 
 **Gates:** Formatting and workspace Clippy passed. Workspace tests: 993 passed, 0 failed, 133 ignored. UI glue: 42 passed. `scripts/server_checks.sh` passed on disposable containers with every Docker call time-limited: 21 pgTAP files 718/718 and every server suite, including 17 differential scenarios and the new REST test.
+
+## Hosted test project: 45 migrations
+
+**Migration:** `20261210000000_product_pack_size` was applied to the hosted test project through the IPv4 session pooler. It ran in one `psql -1` transaction with its `supabase_migrations.schema_migrations` row, which stores only version and name like the 44 earlier rows. The ledger then held 45 rows, `alm_private.save_product_api` carried the Pcs/Packet step, and `authenticated` still could not call it directly. The migration left row counts unchanged. `scripts/hosted_check.sh` then passed: Auth health, REST and the migration RPC returned 200, and the RPC matched 45/45.
+
+**pgTAP: 718/718.** All 21 files passed, including `product_pack_size` (25). Each file ran inside one transaction that:
+1. enabled `alm.allow_claim_roles` locally;
+2. installed pgTAP;
+3. emptied every public table except `invoice_counters` and `authority_state`, restarting identities and cascading;
+4. reset the invoice counter to 1 and the authority state to its defaults, with revision 0 and no crate rate;
+5. ran the file;
+6. rolled everything back.
+
+Before and after, per-table row counts in `public` and `alm_private`, the authority state and the invoice counter matched exactly, and pgTAP was not left installed.
+
+**Not run on hosted:** the reset-based conformance, differential and REST suites; app pulls; device or GUI runs. This is test-project evidence, not production or acceptance evidence.
