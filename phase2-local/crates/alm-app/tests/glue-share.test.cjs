@@ -162,19 +162,16 @@ test("an export uses the same file handoff with its original command and MIME", 
   assert.deepEqual([...new Uint8Array(await shared.files[0].arrayBuffer())], output.bytes);
 });
 
-test("a backup uses the existing Web Share path with JSON bytes", async () => {
-  let shared;
+test("a backup copy opens the native save dialog even where desktop Web Share is available", async () => {
   const output = { name: "backup.json", mime: "application/json", bytes: [123, 125] };
-  const h = harness({ output, navigator: {
-    canShare: ({ files }) => files[0].type === "application/json",
-    share: async (data) => { shared = data; },
+  const h = harness({ output, saved: "/Users/owner/Documents/backup.json", navigator: {
+    canShare: () => true,
+    share: async () => assert.fail("a copy to keep must not go to the share sheet"),
   } });
   await h.ready;
-  await h.click({ action: "share_file", command: "backup_share", q: output.name });
-  assert.equal(shared.files[0].name, output.name);
-  assert.equal(shared.files[0].type, output.mime);
-  assert.deepEqual([...new Uint8Array(await shared.files[0].arrayBuffer())], output.bytes);
-  assert.deepEqual(h.calls.map(({ args }) => args.webShare), [true]);
+  await h.click({ action: "share_file", command: "backup_share", q: output.name, save: "1" });
+  assert.deepEqual(h.calls, [{ command: "backup_share", args: { id: "0", q: output.name, webShare: false } }]);
+  assert.equal(h.notes[0].textContent, "Saved /Users/owner/Documents/backup.json");
 });
 
 test("Android receives the backup JSON bytes through the file bridge", async () => {
@@ -184,16 +181,19 @@ test("Android receives the backup JSON bytes through the file bridge", async () 
     shareFile: (name, bytes) => { shared = { name, bytes }; return true; },
   } });
   await h.ready;
-  await h.click({ action: "share_file", command: "backup_share", q: output.name });
+  await h.click({ action: "share_file", command: "backup_share", q: output.name, save: "1" });
   assert.equal(shared.name, output.name);
   assert.deepEqual([...Buffer.from(shared.bytes, "base64")], output.bytes);
   assert.deepEqual(h.calls.map(({ args }) => args.webShare), [true]);
 });
 
 test("cancelling a backup save shows no saved notification", async () => {
-  const h = harness({ saved: null });
+  const h = harness({ saved: null, navigator: {
+    canShare: () => true,
+    share: async () => assert.fail("shared"),
+  } });
   await h.ready;
-  await h.click({ action: "share_file", command: "backup_share", q: "backup.json" });
+  await h.click({ action: "share_file", command: "backup_share", q: "backup.json", save: "1" });
   assert.deepEqual(h.calls.map(({ args }) => args.webShare), [false]);
   assert.deepEqual(h.notes, []);
 });

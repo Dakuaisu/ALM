@@ -119,7 +119,8 @@ async function act(element, submitter) {
   if (action === "share_file") {
     try {
       const android = Boolean(window.AlmAndroid);
-      const webShare = !android && typeof File === "function" &&
+      // The macOS share sheet has no save-to-folder target: a copy to keep (data-save) is saved.
+      const webShare = !android && !data.save && typeof File === "function" &&
         typeof navigator.share === "function" && typeof navigator.canShare === "function";
       const args = { id: data.id || "0", q: data.q || "" };
       const output = await invoke(data.command, { ...args, webShare: android || webShare });

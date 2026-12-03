@@ -28,7 +28,7 @@ pub fn backup_section(
     for (name, size) in backups {
         let _ = write!(
             html,
-            r#"<tr><td>{0}</td><td class="num">{1} bytes</td><td class="num"><button class="btn sm" type="button" data-action="share_file" data-command="backup_share" data-q="{0}" aria-label="Share or save {0}">📤 Save a copy</button> <details style="display:inline-block"><summary class="btn sm">⬆ Restore</summary><button class="btn sm danger" type="button" data-action="backup_restore" data-q="{0}" aria-label="Restore {0}">Restore this backup</button></details></td></tr>"#,
+            r#"<tr><td>{0}</td><td class="num">{1} bytes</td><td class="num"><button class="btn sm" type="button" data-action="share_file" data-command="backup_share" data-q="{0}" data-save="1" aria-label="Share or save {0}">📤 Save a copy</button> <details style="display:inline-block"><summary class="btn sm">⬆ Restore</summary><button class="btn sm danger" type="button" data-action="backup_restore" data-q="{0}" aria-label="Restore {0}">Restore this backup</button></details></td></tr>"#,
             esc(name),
             indian_digits(*size)
         );

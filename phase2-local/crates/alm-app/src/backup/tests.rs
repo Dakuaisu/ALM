@@ -263,7 +263,7 @@ fn picked_backup_restores_from_a_fresh_copy() {
 fn backup_view_offers_share_for_each_listed_file() {
     let html = crate::views::backup_section(&[("first.json".into(), 12)], None);
 
-    assert!(html.contains("data-command=\"backup_share\" data-q=\"first.json\""));
+    assert!(html.contains("data-command=\"backup_share\" data-q=\"first.json\" data-save=\"1\""));
     assert!(html.contains(r#"aria-label="Share or save first.json">📤 Save a copy</button>"#));
     assert!(html.contains(concat!(
         "Backups stay on this device only until sign-out; ",
