@@ -3941,3 +3941,39 @@ Setting the development authority to `http://127.0.0.1:3000` and `http://127.0.0
 Before and after, per-table row counts in `public` and `alm_private`, the authority state and the invoice counter matched exactly, and pgTAP was not left installed.
 
 **Not run on hosted:** the reset-based conformance, differential and REST suites; app pulls; device or GUI runs. This is test-project evidence, not production or acceptance evidence.
+
+## Hosted real-account smoke (new commands)
+
+This run used the hosted test project at 45 migrations, with `alm.allow_claim_roles` unset, so roles came from `auth.users` at call time. Two temporary accounts were created through the Auth admin API: `hosted-owner-11fb66e3@alm.test` with `app_metadata.role` owner, and `hosted-manager-11fb66e3@alm.test` with manager. Both had a generated password that was never printed or stored in the repository. Both signed in with the GoTrue password grant (200), and their JWTs carried the matching `app_metadata.role`. Every command then went to PostgREST `rpc/<function>` the way `RestAuthority` sends it: the public key as `apikey`, the user JWT as Bearer, `x-alm-device`, and `{"p_request_id", "p_terms"}` built as `wire::command` builds them. Request and draft IDs used the app's `<account>:<device>-<n>` form. Each step was confirmed by a SQL read through the IPv4 session pooler. Product IDs were the next free IDs, 2026318735 (Pack Six) and 2026318736 (Club Soda), and the sentinel buy rate was 2917.
+
+| Step | Request | Outcome | SQL confirmation |
+| --- | --- | --- | --- |
+| 2a.1 | Owner `save_product` "Hosted Pack Six 11fb66e3", buy 3000, sell 6000, pack 6 | `{"done":true}` | `pack_size` 6, 0 pieces, pack declared; `checkout_terms` 6 / 1000 / 6000 |
+| 2a.2 | Owner `save_purchase_order`, 5 packets at 2917 | `{"created":2}` | PO 2, line ordered 5, rate 2917 |
+| 2a.3 | Owner `receive_purchase_order`, 5 at 2917 | `{"done":true}` | 30 pieces, stock 5; lot 30 pieces, pack 6, unit cost 2917; receipt rate 2917, pack 6; buy, purchase-buy and average 2917 |
+| 2a.4 | Owner `save_customer` "Hosted Customer 11fb66e3" | `{"created":2}` | `cust-2`, registered |
+| 2a.5 | Owner `save_crate` "Hosted Loose Four 11fb66e3", ₹40, 4 loose pieces | `{"created":1}` | crate 1, component 4 pieces |
+| 2a.6 | Owner `sell_crate` | invoice 2, quantity 0, total 4000 | sale total 4000, paid 0; line 4 pieces at pack 6; product 26 pieces, stock 4 (4 + 2pc) |
+| 2a.7 | `count_stock` full 4 (unchanged), loose absent, fridge 3 | `{"done":true}` | 26 pieces, fridge 3, no `stock_counts` row, movement stayed 7, no activity row |
+| 2a.8 | `count_stock` full 3, loose absent | ALM05 "invalid_terms: Enter loose pieces (0 if none)." | unchanged; no request row |
+| 2a.9 | `count_stock` full 3, loose 0 | `{"done":true}` | 18 pieces, stock 3; `stock_counts` 4→3 packets, 26→18 pieces, pack 6, reason `count`; lots sum 18; movement 7→8; activity "4 + 2pc → 3 (Count correction)" by the Owner account |
+| 2a.10 | `count_stock` with stale `on_hand_piece_qty` 26 (now 18) | ALM03 "stale_review" | unchanged; no request row |
+| 2b | Owner `save_product` "Hosted Club Soda 11fb66e3" at ₹12 (sell 1200, pack 1), 10 packets received at 800, then `post_sale` quantity 2 at 1200 with `loading_minor` 149 | invoice 3, quantity 2, total 2698 | sale total 2698, `loading_minor` 149, paid 0; line 2 × 1200 = 2400; 10 → 8 pieces; no `checkout_terms` row; `gst_rate` null |
+| 2c | Owner `import_legacy`: the authority's canonical plan for a new synthetic backup with its version set to `legacy-map-1` | ALM05 "invalid_terms: unsupported legacy mapping version" | legacy sources, manifests and records stayed 0; command requests 17 and revision 19 unchanged; no request row |
+| 2d.1 | Owner and Manager `pull_changes` (null checkpoint) | both 200, checkpoint 19 | Owner control: 13 cost-type keys (`buy`, `cost`, `lots`, `margin`, `sale_costs`, `stock_value`, …), 2917 ×10, sale cost 1945 ×3. Manager (paths `catalog`, `customer_names`, `customers`, `manager`): 0 restricted keys; 0 hits for 2917, 1945, 1600 or 800; raw text had no `buy`, `cost`, `fifo`, `margin`, `profit` or `lot` |
+| 2d.2 | Manager `count_stock` 3 full → 2 full + 3 loose | `{"done":true}` | 15 pieces; `stock_counts` 3→2, 18→15, pack 6; movement 11→12; activity by the Manager account (DEC-034) |
+| 2d.3 | Manager `save_product` | ALM06 "denied" | product unchanged; no request row |
+| 2e.1 | `post_sale` again: same request, same terms | same receipt (invoice 3, total 2698) | still one sale for the draft; sale requests 2, next invoice 4, revision 20 unchanged |
+| 2e.2 | Same request, quantity 3 | ALM01 "request_conflict" | unchanged |
+| 2e.3 | `count_stock` (2a.9) again: same request, same terms, snapshot now stale | `{"done":true}` | `stock_counts` 2, 15 pieces, command requests 18, revision 20 unchanged |
+| 2e.4 | Same request, loose 1 | ALM01 "request_conflict" | unchanged |
+
+**18%:** Products has no GST field, so SQL `gst_rate` stays null. The device's 18% for this product comes from the name rule `soda` → 1800 / 22011010 in `gst_defaults.rs`. The ordinary bill is a gross price: 2 × ₹12.00 plus 2 × ₹1.49 loading is ₹26.98.
+
+**Legacy wording:** Hosted refuses with "invalid_terms: unsupported legacy mapping version", which is exactly the text that `legacy_canonical_import.test.sql` expects from local Postgres. The built-in simulation words the same refusal "invalid_terms: legacy mapping". The conformance case `import_legacy_old_map_refused` runs against both authorities and accepts any `Rejected` reason. Neither text is in the app's refusal wording table, so the app shows its fallback message for both. Nothing was changed.
+
+**Rows added:** `public`: products 2, product_lots 4, checkout_terms 1, purchase_orders 2, purchase_lines 2, purchase_receipts 2, suppliers 1, supplier_prices 2, customers 1, crate_templates 1, crate_components 1, sales 2, sale_lines 2, sale_line_lots 2, sale_requests 1, command_requests 12, stock_counts 2, activity 7. `alm_private`: projection_log 2, projection_lists 35, projection_rows 70, all from the two pulls. The authority state went from revision 7 and movement 4 to revision 20 and movement 12, with last crate 1 and next customer 3. The invoice counter went from 2 to 4. As in the earlier smoke, these synthetic rows remain, because the authority has no delete for posted records.
+
+**Cleanup:** Both accounts were deleted through the admin API (200). Afterwards `auth.users` held 0 rows in total, and no identities, sessions or refresh tokens remained for either account; `auth.audit_log_entries` held 0 rows before and after. The run's scratch files were deleted: driver, state file with the password, pull copies and count snapshots.
+
+**Not covered:** app UI and device runs, two-device propagation and incremental pulls from a checkpoint.
