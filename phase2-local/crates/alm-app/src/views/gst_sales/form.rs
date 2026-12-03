@@ -16,8 +16,13 @@ fn input(label: &str, name: &str, value: &str, extra: &str) -> String {
     )
 }
 
-fn select(label: &str, name: &str, value: &str, options: &[&str]) -> String {
-    let mut html = format!(r#"<div><label>{label} <select class="inp" name="{name}">"#);
+fn select(label: &str, id: &str, name: &str, value: &str, options: &[&str]) -> String {
+    let id = if id.is_empty() {
+        String::new()
+    } else {
+        format!(r#" id="{id}""#)
+    };
+    let mut html = format!(r#"<div><label>{label} <select class="inp"{id} name="{name}">"#);
     for option in options {
         let selected = if *option == value { " selected" } else { "" };
         let text = if option.is_empty() {
@@ -39,7 +44,7 @@ pub fn gst_form(
     f: &GstBillFields,
 ) -> Result<String, GstBillError> {
     let mut html = String::from(
-        r#"<div style="max-width:1050px;margin:0 auto"><div class="help" style="margin-bottom:10px">Fill this GST bill yourself. It is not linked to stock or customer credit — it only produces a GST tax invoice to print or save as PDF.</div><form data-action="gst_submit" data-payload="terms" data-live="gst_live" data-target="gst-totals"><div class="card">"#,
+        r#"<div style="max-width:1050px;margin:0 auto"><div class="help" style="margin-bottom:10px">Fill this GST bill yourself. It is not linked to stock or customer credit — it only produces a GST tax invoice to print or save as PDF.</div><form data-action="gst_submit" data-payload="terms" data-live="gst_live" data-target="gst-lines"><div class="card">"#,
     );
     let _ = write!(
         html,
@@ -73,12 +78,14 @@ pub fn gst_form(
         f.number.0,
         select(
             "Payment Mode",
+            "",
             "pay_mode",
             &f.pay_mode,
             &["Cash", "UPI", "Bank Transfer", "Credit"]
         ),
         select(
             "Reverse Charge",
+            "",
             "reverse_charge",
             &f.reverse_charge,
             &["No", "Yes"]
@@ -91,6 +98,7 @@ pub fn gst_form(
         ),
         select(
             "Transporter",
+            "",
             "transporter",
             &f.transporter,
             &["", "Self Delivery", "Customer Pickup"]
@@ -104,7 +112,16 @@ pub fn gst_form(
             r#" placeholder="optional — e.g. Door delivery""#
         ),
     );
+    html += &gst_lines(fixture, role, f);
+    Ok(
+        html + r#"<div class="card"><div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-action="gst_back">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save GST Invoice</button></div></div></form></div>"#
+    )
+}
+
+/// The fragment the live preview replaces: every line with its amount, and the totals.
+pub(crate) fn gst_lines(fixture: &ConfirmationFixture, role: Role, f: &GstBillFields) -> String {
     const GRID: &str = "display:grid;grid-template-columns:2.1fr .9fr .7fr .7fr 1fr .8fr .7fr 1fr 26px;gap:8px;align-items:center";
+    let mut html = String::from(r#"<div id="gst-lines">"#);
     let _ = write!(
         html,
         r#"<div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><span><button class="btn sm" type="submit" name="intent" value="add">＋ Add Line</button></span></div><div class="bill-items" style="margin-top:12px"><div style="{GRID};padding:0 2px 6px;font-size:11px;color:var(--mut2);text-transform:uppercase;letter-spacing:.4px;font-weight:700"><div>Item</div><div>HSN</div><div>Unit</div><div class="num">Qty</div><div class="num">Rate ₹ (incl.)</div><div class="num">GST %</div><div class="num">Pack</div><div class="num">Amount</div><div></div></div>"#
@@ -113,10 +130,16 @@ pub fn gst_form(
         let amount = fixture
             .gst_line_amount(role, line)
             .map_or_else(|_| "—".to_owned(), |amount| format!("₹{}", inr(amount)));
-        let unit = select("", &format!("unit_{i}"), &line.unit, &["Case", "Piece"]);
+        let unit = select(
+            "",
+            &format!("gst-unit-{i}"),
+            &format!("unit_{i}"),
+            &line.unit,
+            &["Case", "Piece"],
+        );
         let _ = write!(
             html,
-            r#"<div style="{GRID};margin-bottom:7px"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-item-list-{i}" id="gst-item-{i}" name="item_{i}" data-search="gst_item_search" autocomplete="off" placeholder="Type item…" aria-label="Item {n}" value="{}">{}</div><input class="inp" name="hsn_{i}"{DIGITS_CODE_INPUT} aria-label="HSN {n}" value="{}">{unit}<input class="inp num" name="qty_{i}" inputmode="numeric" aria-label="Quantity {n}" value="{}"><input class="inp num" name="rate_{i}" inputmode="decimal" aria-label="Rate {n}" value="{}"><input class="inp num" name="gst_{i}" placeholder="auto" aria-label="GST % {n}" value="{}"><input class="inp num" name="pack_{i}" inputmode="numeric" aria-label="Pack {n}" value="{}"><span class="num">{amount}</span><button class="x" type="submit" name="intent" value="remove:{i}" aria-label="Remove line {n}">×</button></div>"#,
+            r#"<div style="{GRID};margin-bottom:7px"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-item-list-{i}" id="gst-item-{i}" name="item_{i}" data-search="gst_item_search" autocomplete="off" placeholder="Type item…" aria-label="Item {n}" value="{}">{}</div><input class="inp" id="gst-hsn-{i}" name="hsn_{i}"{DIGITS_CODE_INPUT} aria-label="HSN {n}" value="{}">{unit}<input class="inp num" id="gst-qty-{i}" name="qty_{i}" inputmode="numeric" aria-label="Quantity {n}" value="{}"><input class="inp num" id="gst-rate-{i}" name="rate_{i}" inputmode="decimal" aria-label="Rate {n}" value="{}"><input class="inp num" id="gst-gst-{i}" name="gst_{i}" placeholder="auto" aria-label="GST % {n}" value="{}"><input class="inp num" id="gst-pack-{i}" name="pack_{i}" inputmode="numeric" aria-label="Pack {n}" value="{}"><span class="num" id="gst-amount-{i}">{amount}</span><button class="x" type="submit" name="intent" value="remove:{i}" aria-label="Remove line {n}">×</button></div>"#,
             esc(&line.item),
             search_popup(&format!("gst-item-list-{i}"), &format!("Item {}", i + 1)),
             esc(&line.hsn),
@@ -129,12 +152,10 @@ pub fn gst_form(
     }
     html += "</div></div>";
     html += &gst_totals(fixture, role, f);
-    Ok(
-        html + r#"<div class="card"><div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-action="gst_back">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save GST Invoice</button></div></div></form></div>"#
-    )
+    html + "</div>"
 }
 
-pub(crate) fn gst_totals(fixture: &ConfirmationFixture, role: Role, f: &GstBillFields) -> String {
+fn gst_totals(fixture: &ConfirmationFixture, role: Role, f: &GstBillFields) -> String {
     let lines: Result<Vec<_>, _> = f
         .lines
         .iter()

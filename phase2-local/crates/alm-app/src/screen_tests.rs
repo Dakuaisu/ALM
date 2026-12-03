@@ -481,7 +481,7 @@ fn gst_sales_list_form_cancel_delete_persist_and_deny_the_manager() {
     assert!(
         form.contains(r#"name="rate_0" inputmode="decimal" aria-label="Rate 1" value="62.50""#)
     );
-    assert!(form.contains("<span class=\"num\">₹125.00</span>"));
+    assert!(form.contains("<span class=\"num\" id=\"gst-amount-0\">₹125.00</span>"));
     assert!(
         form.contains(r#"<span class="muted">Total</span><b>₹125.00</b>"#),
         "{form}"

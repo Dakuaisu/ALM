@@ -8,7 +8,7 @@ use crate::session_policy::{Access, classify};
 use crate::{Trial, billing_tests::day, screen_tests::Root};
 
 #[test]
-fn gst_live_is_registered_and_refreshes_the_rendered_totals_without_saving() {
+fn gst_live_is_registered_and_refreshes_the_rendered_lines_and_totals_without_saving() {
     let registration = include_str!("../lib.rs")
         .split_once("= tauri::generate_handler![")
         .unwrap()
@@ -38,9 +38,9 @@ fn gst_live_is_registered_and_refreshes_the_rendered_totals_without_saving() {
         .find(|tag| tag.contains(r#"data-action="gst_submit""#))
         .expect("GST editor form");
     assert!(editor.contains(r#"data-live="gst_live""#));
-    assert!(editor.contains(r#"data-target="gst-totals""#));
+    assert!(editor.contains(r#"data-target="gst-lines""#));
     assert!(editor.contains(r#"data-payload="terms""#));
-    assert!(html.contains(r#"id="gst-totals""#));
+    assert!(html.contains(r#"<div id="gst-lines">"#));
     let form_before = trial.gst_form.clone();
     let ledger_before = trial.authority.gst_bill_ledger(Role::Owner).unwrap();
     let state = Mutex::new(trial);
@@ -54,8 +54,20 @@ fn gst_live_is_registered_and_refreshes_the_rendered_totals_without_saving() {
 
     let fragment = super::gst_live(State::for_test(&state, "gst_live").unwrap(), terms).unwrap();
 
-    assert!(fragment.starts_with(r#"<div id="gst-totals" "#));
+    assert!(fragment.starts_with(r#"<div id="gst-lines">"#));
+    assert!(fragment.contains(r#"<span class="num" id="gst-amount-0">₹236.00</span>"#));
     assert!(fragment.contains(r#"<span class="muted">Total</span><b>₹236.00</b>"#));
+    for (id, value) in [
+        ("gst-qty-0", "2"),
+        ("gst-rate-0", "118"),
+        ("gst-gst-0", "18"),
+    ] {
+        let input = fragment
+            .split("<input ")
+            .find(|tag| tag.contains(&format!(r#"id="{id}""#)))
+            .unwrap_or_else(|| panic!("{id} keeps its id for the caret"));
+        assert!(input.contains(&format!(r#"value="{value}""#)), "{id}");
+    }
     assert!(!fragment.contains("<form"));
     let trial = state.lock().unwrap();
     assert_eq!(trial.gst_form, form_before);

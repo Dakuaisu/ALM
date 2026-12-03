@@ -9,7 +9,7 @@ use super::{denied, money_r};
 use crate::gst_print::esc;
 
 mod form;
-pub(crate) use form::gst_totals;
+pub(crate) use form::gst_lines;
 
 pub fn gst_sales_screen(
     fixture: &ConfirmationFixture,

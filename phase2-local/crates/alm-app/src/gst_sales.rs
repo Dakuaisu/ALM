@@ -222,7 +222,7 @@ pub fn gst_live(
     let role = trial.require_owner()?;
     let mut form = trial.gst_form.clone().ok_or("No GST invoice is open.")?;
     Trial::gst_apply_fields(&mut form, &mut terms);
-    Ok(crate::views::gst_totals(&trial.posted, role, &form))
+    Ok(crate::views::gst_lines(&trial.posted, role, &form))
 }
 
 #[tauri::command(async)]
