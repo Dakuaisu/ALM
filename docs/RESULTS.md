@@ -3977,3 +3977,71 @@ This run used the hosted test project at 45 migrations, with `alm.allow_claim_ro
 **Cleanup:** Both accounts were deleted through the admin API (200). Afterwards `auth.users` held 0 rows in total, and no identities, sessions or refresh tokens remained for either account; `auth.audit_log_entries` held 0 rows before and after. The run's scratch files were deleted: driver, state file with the password, pull copies and count snapshots.
 
 **Not covered:** app UI and device runs, two-device propagation and incremental pulls from a checkpoint.
+
+## macOS GUI checks
+
+These checks ran on macOS 27.0.1 in the owner's unlocked session. A scratch Swift helper drove only the ALM window through the Accessibility API: AXPress, and AXSetValue after focusing the field. It also used AXScrollToVisible for list options below the visible area, AXPress on the app's own popup menu items for `<select>` fields, and AXOpen on folders in the file panels' browser. Nothing used the mouse, keystrokes, the clipboard or screenshots, and `caffeinate -dimsu` ran only during the session. The binaries were built from `ee549ac` with `cargo tauri build --ci --no-bundle -- --locked --offline`, once with `--features dev-shop-day` and once without. A third build included the two fixes below.
+
+### Part 1: sealed shop day (`--dev-shop-day`)
+
+The rehearsal root was under a scratch `TMPDIR` (`alm-gui-shop-day-<token>`).
+
+| Step | Observed against [OPENING.md](../phase2-local/rehearsal/OPENING.md) | Result |
+| --- | --- | --- |
+| PO 3/3 (Manager, quantity only) | "Goods received ✓ — stock and lots updated"; PO-001 Completed 3 / 3; Stock 4 packets (8 pc) | PASS |
+| Bill #1 | Items ₹17.00, Loading ₹2.24, Bill Amount ₹19.24, "Posts at today's rates: ₹19.24", Paid 0, "Bill #1 posted ✓"; stock 2 + 1pc | PASS |
+| ₹7 receipt | "Standalone payment recorded in the local simulation."; receivable ₹12. Lists round to rupees, so the exact 1,224 is from the backup: sale 1,924 paid 0, receipt 700 | PASS |
+| Bill #2, then cancel | 1,349 paid in cash: "Bill #2 posted ✓", collected ₹20 (₹13 bills · ₹7 received), stock 1 + 1pc. "Cancel this bill": #2 CANCELLED, #1 active, no #3, collected ₹7, stock 2 + 1pc | PASS |
+| Manager privacy | No stock value, Lots or buy rate; GST Sales shows "Only the owner can do this." | PASS |
+| GST | "GST invoice ALM/25-26/1 saved ✓"; the invoice shows taxable 200.00, CGST 9% 18.00, SGST/UTGST 9% 18.00, Grand Total ₹ 236.00 and no IGST (UP, 09) | PASS |
+| Cash close | Add Day Entry: "Cash ₹7 · Online ₹0", then "Cash difference: ₹0 · Online difference: ₹0"; "Cash book updated ✓", "30-APR-2025 — CLOSED" | PASS |
+| Lot B | Owner Stock "STOCK VALUE ₹20 at FIFO lot cost"; one lot, 2 + 1pc at ₹8, "Remaining value ₹20"; Dashboard sales ₹19 = collected ₹7 + receivables ₹12 | PASS |
+| Supplier | Synthetic Supplier: 1 purchase, Total Bought ₹24 | PASS |
+| Backup | `ALM-backup-2025-04-30-1.json`, 2,875 bytes. It records receipt rate 800 × 3, sale 1,924 with loading 149 per packet, sale 1,349 cancelled, receipt 700 and GST 2 × 11,800 at 1,800 bp = 23,600 | PASS |
+| Reopen (same token) | Every figure above was unchanged at checkpoint 8, and the backup was still listed | PASS |
+
+**Browse listboxes:** The Customer and Item suggestion listboxes list their options and fill the form when one is picked. In the long GST form the item list opens below the visible area, so an option has to be scrolled into view first: WebKit presses at the element's position.
+
+**GST live preview:** The totals updated while typing. Each line's Amount stayed at its last full render, though: ₹12.00 while the totals read ₹236.00. This is fixed below.
+
+**DEC-036** used a fresh rehearsal root, because the walkthrough keeps the sealed shop for the sealed run. Products accepted "Synthetic Pack Six" (buy 30, sell 60, Pcs/Packet 6), which appeared as "× 6". The first count (Full 4, Loose 2) gave "Stock adjusted ✓" and "4 + 2pc". The dialog then read:
+- "🔧 Adjust — Synthetic Pack Six"
+- "Current on-hand: 4 + 2pc. Set the counted quantity — the difference is saved to the permanent adjustment log with a reason."
+- "Full packets" (prefilled 4), "Loose pieces" (blank) and "In Fridge (display)"
+- "Leave Loose pieces blank to keep the current loose count. If you change Full packets, enter Loose pieces (0 if none)."
+- "Reason" (Count correction) and "Note"
+
+Results:
+- Full unchanged, loose blank, fridge 3: saved and kept 4 + 2pc, and the fridge read 3 on reopening.
+- Full 3, loose blank: refused with "Enter loose pieces (0 if none).", and the stock stayed 4 + 2pc.
+- Full 3, loose 0: saved exactly 3, and the lots read "3 on hand".
+
+**PASS.**
+
+### Part 2: DEC-037 native flows (normal build)
+
+**Isolation:** The app was launched with `HOME` and `CFFIXED_USER_HOME` set to a scratch home. Tauri 2.12.7 takes its data folder from `dirs::data_dir()`, which `dirs-sys` 0.5.0 reads from `HOME`. The data root therefore appeared at `<scratch>/Library/Application Support/in.alm.trial`, and WebKit data, caches and preferences also stayed in scratch. Before and after both runs, the real `in.alm.trial` folder had the same 22-entry metadata hash. No preferences, WebKit or cache entries appeared in the real home for any test binary.
+
+A product "Synthetic Sentinel" at buy ₹29.17 gave the sentinel 2917. After "⬇ Full Backup (.json)" ("Backup saved ✓", 2,060 bytes), a scan of the app root found 2917 in 4 files and in `owner_buy_rates.buy`.
+
+| Step | Observed | Result |
+| --- | --- | --- |
+| 📤 Save a copy (`ee549ac`) | Opened the macOS share picker (AirDrop, Mail, Messages, Notes, Freeform, Copy and contact suggestions), which has no save-to-folder target. Nothing was pressed and nothing was written | FAIL, fixed |
+| 📤 Save a copy (fixed) | The native Save sheet opened ("Where:", "Save As: ALM-backup-2026-12-03-1"). It started in the real Documents (Where: Documents → apple → Users → Macintosh HD), where nothing was saved. The panel's own browser was used to reach a scratch folder in `/Users/Shared`, confirmed by the Where path and a marker file. Saving showed "Saved /Users/Shared/alm-gui-save.…/ALM-backup-2026-12-03-1.json", and the bytes were identical (SHA-256 `c2d974c1…`) | PASS |
+| Second Save a copy, cancelled | No "Saved" note; the folder was unchanged | PASS |
+| 📂 Choose a backup file… | The Open panel listed the copy. Choosing it showed "Copied picked-backup-1.json into this app's backups: press ⬆ Restore on it to check and restore it." Restore showed "Restored picked-backup-1.json: settings replaced, posted data rebuilt from the authority ✓" | PASS |
+| Session end | The simulation ends a session by changing the authority connection: "This device now uses the REST authority (development): sign in. This account's backups were removed from this device." The backups, the restored and chosen copies and the Owner projection rows were removed; the outside copy was intact | PASS |
+| Byte scan after the session end | One hit was left, in `simulated-authority/journal.txt`: the built-in simulation's own authority ledger, which holds the posted records. Account files had none | FAIL (decision needed) |
+
+The remaining hit needs an owner decision. DEC-037 removes "any other device file holding Owner-only figures", but this file stands in for the authority's ledger, which a session end does not erase on the hosted service. Removing it would wipe the simulated shop, so it was not changed.
+
+### Defects fixed
+
+- **GST line amounts in the live preview:** `gst_live` now re-renders the `gst-lines` fragment (every line and the totals), and each line input keeps a stable id so focus and caret survive the swap. The regression assertions in `gst_live_is_registered_and_refreshes_the_rendered_lines_and_totals_without_saving` check the live line amount ₹236.00 and the ids. On the fixed build, the line Amount followed the typing: ₹62.50, then ₹125.00, then ₹236.00, with the totals ₹200.00 / ₹18.00 / ₹18.00 / ₹236.00.
+- **📤 Save a copy on desktop:** The backup button carries `data-save`, so outside Android it opens the native save dialog even where Web Share exists. Bill images and exports keep Web Share, and Android keeps its bridge. The glue test now requires the save command and the "Saved" note when Web Share is available.
+
+**Gates:** Formatting and workspace Clippy (`-D warnings`) passed. Workspace tests: 993 passed, 0 failed, 133 ignored. UI glue: 42 passed.
+
+**Not covered:** The sealed day ran on the `ee549ac` build, before the fixes. The backup-save change was not run on Windows. Sign-out against a live REST stack was not run; the simulation's session end was the authority change.
+
+**Cleanup:** Every app instance was closed through its own window, and `caffeinate` was stopped. The scratch directories, including the `/Users/Shared` folder, were removed. No containers were created.
