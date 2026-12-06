@@ -4045,3 +4045,50 @@ The remaining hit needs an owner decision. DEC-037 removes "any other device fil
 **Not covered:** The sealed day ran on the `ee549ac` build, before the fixes. The backup-save change was not run on Windows. Sign-out against a live REST stack was not run; the simulation's session end was the authority change.
 
 **Cleanup:** Every app instance was closed through its own window, and `caffeinate` was stopped. The scratch directories, including the `/Users/Shared` folder, were removed. No containers were created.
+
+## OPEN-013 audit
+
+Audited every item listed across the dated `OPEN-013` blocks in `docs/OPEN.md` (`66dfcfe` through `fe5db4e`) against `56e40a4` and `ALM_Business_Manager.html`. `docs/OPEN.md` was left untouched for the reviewer.
+
+| Item | Class | Evidence (`code`, `test`, `HTML`) | Fix |
+| --- | --- | --- | --- |
+| Modals shown inline (customer ledger, Cash Book, stock lots) | CLOSED | `views/widgets.rs:22–28`, `views/customers.rs:167,222`, `views/cashbook.rs:188`, `views/stock.rs:117–123,202–208`, `ui/glue.js:19–24`; `screen_tests.rs:970`, `glue-behaviour.test.cjs:126`; HTML `1519–1560` | — |
+| Display dates ISO instead of `dd-Mon-yyyy` | CLOSED | `BillDate::display` across `views/{sales,customers,cashbook,stock,purchases,counter,dashboard,gst_sales,reports,sale_edit}.rs`; `billing_tests.rs:300`; HTML `408–415` | — |
+| Cash Book difference updates only on Check | CLOSED | `views/cashbook.rs:161,192–220`, `cashbook.rs:31–35`, `ui/glue.js:180–205`; `screen_tests.rs:970`, `glue-behaviour.test.cjs:156`; HTML `8605–8637` | — |
+| Customers "Only Due" rounded vs raw `balance > 0` | CLOSED | `customer_book.rs:30–31,120`, `projection.rs:428`, `views/customers.rs:28–29`; `customer_book_tests.rs:107`, `screen_tests.rs:59`; HTML `7154` | — |
+| Negative opening balances (advances) | CLOSED | `customers.rs:133–135`, `views/customers.rs:189`; `screen_tests.rs:132`; HTML `7241–7265` | — |
+| Reorder / Godown / Rate List clipboard & toast | CLOSED (toast fixed) | `views/nav.rs:131,134,140`, `copy.rs:14–39`, `ui/glue.js:63–85` (`data-copied` added for Reorder/Godown); `screen_tests.rs:970`, `glue-behaviour.test.cjs:252`; HTML `8413–8427,11120–11131` | `733408b` |
+| Dashboard deltas, charts, percentages, top lists | CLOSED | `views/dashboard.rs:18–26,58–204`, `views/dashboard/charts.rs:13–98`; `screen_tests.rs:1556`; HTML `2689–2984` | — |
+| Posted bill edit adds line instead of in-place edit | CLOSED | `edit.rs:276`, `views/sale_edit.rs:13–56`, `billing.rs:196`; `mixed_bills.rs:208`, `restart_tests.rs:588,1022`; HTML `4137–4202` | — |
+| Products live "buy keeps margin" recalculation | CLOSED | `product_list.rs:88–117`, `products.rs:77–106`, `views/products.rs:103`; `product_list.rs:272`, `screen_tests.rs:928,1673`; HTML `7687–7694` | — |
+| Reports "Other Expenses" column | CLOSED | `views/reports.rs:30,38,46`; `screen_tests.rs:894`; HTML `8750,8794` | — |
+| Autocompletes (New Bill, Receipt, Godown, GST) | CLOSED | `views/{bill,receipt,godown}.rs`, `views/gst_sales/form.rs`, `bill_entry/search.rs`, `copy.rs`; `billing_tests.rs:152`, `screen_tests.rs:1618,1782`; HTML `3479,5860,5332` | — |
+| New Bill customer picker sub-lines & balance/mobile note | FIXABLE (fixed) | `bill_entry/search.rs:9–61`, `bill_entry.rs:82–100`, `views/bill.rs:14–30,240–295`, `views/icons.rs:44`; `bill_entry/tests.rs:255`, `device_tests.rs:642`; HTML `3479–3515` | `733408b` |
+| Crates component picker native `<select>` vs autocomplete | FIXABLE (fixed) | `views/crates.rs:97–115`, `crates.rs:15–70`, `copy.rs:97–125`, `session_policy.rs`, `lib.rs`; `restart_tests.rs:732`, `screen_tests.rs:1782,2100`; HTML `10217–10239` | `733408b` |
+| Order Planner New PO supplier plain input vs autocomplete | FIXABLE (fixed) | `views/order.rs:110–115`, `copy.rs:127–150`, `session_policy.rs`, `lib.rs`; `screen_tests.rs:1782,2100`; HTML `6542–6563` | `733408b` |
+| Rate List print / PDF / WhatsApp actions | CLOSED | `views/nav.rs:134`, `render.rs:252–269`, `copy.rs:112–123`, `outputs/platform.rs:75–101`; `screen_tests.rs:855`, `outputs/platform/tests.rs:144`; HTML `11300–11311,11524–11544` | — |
+| PO "Close remaining" | CLOSED | `views/purchases.rs:93–100`, `purchases.rs:100–120`, `close_remaining.rs:10`; `screen_tests.rs:718`; HTML `7009` | — |
+| Bill image canvas layout vs full-invoice HTML-to-PNG | CLOSED (layout) / OWNER (renderer) | Layout uses `invoice_image.rs:21,203` (`outputs.rs:77`); `screen_tests.rs:1036`, `total_invariant_tests.rs:454`; HTML `4718–4767` (`htmlToPNG` vs Rust display-list renderer) | — |
+| Bill image Pack, MRP savings, customer contact, italic | CLOSED (italic/contact/seeded) / OWNER (authority Pack/Unit/MRP) | `image.rs:9–22` (`NotoSans-Italic.ttf`), `bill_image_details.rs:19–85`; `image.rs:265`, `bill_image_tests.rs:117`; `views/products.rs:84–109` & `20261210000000_product_pack_size.sql` lack text pack/UOM/MRP | — |
+| Backup Restore read-only vs replacing live billing | OWNER | `backup.rs:113–135`, `views/backup.rs:40`; `batch4.rs:131`, `restart_tests.rs:1468`; HTML `10021–10058` | — |
+| Full Settings cards & fields | CLOSED | `views/settings.rs:59–161`; `settings_tests.rs:9`, `screen_tests.rs:1084`; HTML `8981–9400` | — |
+| Android keyboard autocomplete placement | CLOSED | `ui/glue.js:209–224`, `ui/alm.css:174`; `glue-behaviour.test.cjs:289` | — |
+| Deleting a product that appears on posted bills | OWNER | `product_delete.rs:13–40`, `20261209040000_purchase_and_day_integrity.sql:20–28`, `refusals.rs:56`; `conformance/mod.rs:462`, `boundary_integrity.test.sql:13–14`; HTML `7769–7781` | — |
+| Server SQL rules vs core fixtures | CLOSED | `differential_postgres.rs` compares `LocalAuthority` and Postgres across batches, crates, mixed bills, pieces, counts, and imports | — |
+| Crate sales via authority / Owner screens via REST | CLOSED | `device.rs:144–214`, `20261126010000_crate_sale.sql`; `differential_postgres.rs:558`, `rest_e2e.rs:142`, `restart_tests.rs:516` | — |
+| Customers list mobile/address; crate picker catalog; stock adjust dialog | CLOSED | `views/customers.rs:87–120`, `views/crates.rs:75–90`, `views/stock.rs:155–209`; `screen_tests.rs:1700,1726`, `restart_tests.rs:732` | — |
+| Activity Log + local `en-IN` time + `restore`/`sync` entries | CLOSED | `views/settings/hosted.rs:74–104`, `projection.rs:559–580`, `backup.rs:130`, `device.rs:394`; `restart_tests.rs:830,1490`, `device_tests.rs:599`; HTML `9365–9370` | — |
+| Clear All, Cloud Sync, Google Sheets, Connect Backup Folder + `clear`/hosted `sync` logs | OWNER | `views/settings/hosted.rs:21–71,106–111` (disabled); `settings_tests.rs:40`; HTML `9394,9660–9988` | — |
+| Crate bills in Sales (edit/cancel/image), crate rows & mixed bills on New Bill | CLOSED | `views/sales.rs:158–208`, `views/bill.rs:62–113`, `bill_entry/crate_row.rs`, `20261128000000_mixed_bills.sql`, `20261201000000_crate_only_bills.sql`; `restart_tests.rs:588,911,1022`, `mixed_bills.rs:98,285`; HTML `3640,3755` | — |
+| Manager New Bill catalog, customer picker & legacy file picker | CLOSED | `device.rs:77–119`, `bill_entry/search.rs`, `views/legacy.rs:119`, `file_pick.rs:69–168`; `device_tests.rs:506,642`, `screen_tests.rs:1994`, `glue-behaviour.test.cjs:374` | — |
+| DEC-035 fractional crates, header role/authority, crate-row/piece totals, empty-row toast, verbatim URL/email/code inputs, Owner review product name | CLOSED | `new_bill.rs:69–157`, `views/nav.rs:150–170`, `crate_checkout.rs:228–240`, `bill_entry.rs:51–59`, `views/widgets.rs:94–106`, `views/drafts.rs:78–84`; `total_invariant_tests.rs:278–453`, `screen_tests.rs:2057`, `refusals/tests.rs:241`, `field_attribute_tests.rs:38`, `rest_e2e.rs:689` | — |
+
+**Gates (post-fix, offline):**
+- `cargo fmt --all -- --check`: pass.
+- `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`: pass.
+- `bash ./scripts/ui_checks.sh`: 42 passed, 0 failed (`tablet-parity.test.cjs` skipped without Chrome).
+- `cargo test --locked --offline --workspace --exclude alm-app`: 793 passed, 0 failed, 126 ignored (Postgres/PostgREST integration suites require disposable local services).
+- `cargo test --locked --offline -p alm-app`: 202 passed, 0 failed, 7 ignored (combined workspace: 995 passed, 0 failed, 133 ignored).
+- `cargo test --locked --offline -p alm-app --lib --features dev-shop-day shop_day`: 4 passed, 0 failed.
+- Desktop `--features dev-shop-day` GUI rerun: NOT RUN here (changes verified via unit/UI gates above).
+
