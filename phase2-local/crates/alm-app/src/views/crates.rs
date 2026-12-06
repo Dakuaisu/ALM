@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use alm_core::Role;
 use alm_core::confirmation::{ConfirmationFixture, CrateTemplateError};
 
+use super::widgets::search_popup;
 use super::{denied, money_r};
 use crate::gst_print::esc;
 
@@ -94,22 +95,18 @@ fn builder(
         esc(&form.price)
     );
     for (i, (product, qty, unit)) in form.rows.iter().enumerate() {
+        let item_name = products
+            .iter()
+            .find(|(id, _)| id == product)
+            .map_or("", |(_, name)| name.as_str());
+        let list_id = format!("crate-item-list-{i}");
+        let subject = format!("Component {}", i + 1);
         let _ = write!(
             html,
-            r#"<div class="row" style="gap:8px;margin-top:6px"><select class="inp" name="product_{i}" aria-label="Component {n}"><option value="">Choose item…</option>"#,
-            n = i + 1
-        );
-        for (id, name) in &products {
-            let selected = if id == product { " selected" } else { "" };
-            let _ = write!(
-                html,
-                r#"<option value="{id}"{selected}>{}</option>"#,
-                esc(name)
-            );
-        }
-        let _ = write!(
-            html,
-            r#"</select><input class="inp num" name="qty_{i}" inputmode="numeric" aria-label="Component quantity {n}" value="{}" style="width:80px"><select class="inp" name="unit_{i}" aria-label="Component unit {n}">"#,
+            r#"<div class="row" style="gap:8px;margin-top:6px"><div class="autobox" style="flex:1"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="{list_id}" id="crate-item-{i}" name="product_q_{i}" data-search="crate_item_search" autocomplete="off" placeholder="Item…" aria-label="{subject}" value="{}"><input type="hidden" name="product_{i}" value="{}">{}</div><input class="inp num" name="qty_{i}" inputmode="numeric" aria-label="Component quantity {n}" value="{}" style="width:80px"><select class="inp" name="unit_{i}" aria-label="Component unit {n}">"#,
+            esc(item_name),
+            esc(product),
+            search_popup(&list_id, &subject),
             esc(qty),
             n = i + 1
         );

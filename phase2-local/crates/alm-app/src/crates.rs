@@ -12,6 +12,32 @@ fn blank_row() -> (String, String, String) {
 }
 
 impl Trial {
+    fn crate_product_matches(&self, role: alm_core::Role, id: &str, typed: &str) -> bool {
+        let Ok(pid) = id.trim().parse::<u64>().map(ProductId::new) else {
+            return false;
+        };
+        match role {
+            alm_core::Role::Owner => self
+                .posted
+                .product_list(role, "", None)
+                .ok()
+                .and_then(|list| {
+                    list.rows
+                        .into_iter()
+                        .find(|row| row.product == pid)
+                        .map(|row| row.item)
+                })
+                .is_some_and(|item| item == typed),
+            alm_core::Role::Manager => self
+                .posted
+                .lists
+                .products
+                .iter()
+                .find(|p| p.id == pid.value())
+                .is_some_and(|p| p.item == typed),
+        }
+    }
+
     pub(crate) fn crate_submit(
         &mut self,
         mut terms: HashMap<String, String>,
@@ -20,8 +46,18 @@ impl Trial {
         let mut form = self.crate_form.take().ok_or("No crate is open.")?;
         form.name = terms.remove("name").unwrap_or_default();
         form.price = terms.remove("price").unwrap_or_default();
+        let mut unknown_typed = false;
         for (i, row) in form.rows.iter_mut().enumerate() {
-            row.0 = terms.remove(&format!("product_{i}")).unwrap_or_default();
+            let id = terms.remove(&format!("product_{i}")).unwrap_or_default();
+            let typed = terms.remove(&format!("product_q_{i}"));
+            row.0 = match typed.as_deref().map(str::trim) {
+                Some("") => String::new(),
+                Some(text) if !self.crate_product_matches(role, &id, text) => {
+                    unknown_typed = true;
+                    String::new()
+                }
+                Some(_) | None => id,
+            };
             row.1 = terms.remove(&format!("qty_{i}")).unwrap_or_default();
             row.2 = terms.remove(&format!("unit_{i}")).unwrap_or_default();
         }
@@ -30,7 +66,11 @@ impl Trial {
             self.crate_form = Some(form);
             return Ok(());
         }
-        let saved = self.save_crate(role, &form);
+        let saved = if unknown_typed {
+            Err("Unknown item.".into())
+        } else {
+            self.save_crate(role, &form)
+        };
         if saved.is_err() {
             self.crate_form = Some(form);
         }

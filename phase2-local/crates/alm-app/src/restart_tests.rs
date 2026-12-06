@@ -738,14 +738,21 @@ fn the_crate_picker_lists_every_product_including_new_ones() {
         ..Default::default()
     });
     let html = trial.render("crates").unwrap();
+    assert!(
+        html.contains(r#"data-search="crate_item_search""#)
+            && html.contains(r#"id="crate-item-list-0""#),
+        "{html}"
+    );
+    let found = trial.crate_item_options("", "product_q_0").unwrap();
     for (id, item) in [
         (1, "Synthetic Lime"),
         (2, "Synthetic Soda"),
         (orange.value(), "Synthetic Orange"),
     ] {
         assert!(
-            html.contains(&format!(r#"<option value="{id}">{item}</option>"#)),
-            "{item}: {html}"
+            found.contains(&format!(r#"product_0={id}&amp;product_q_0="#))
+                && found.contains(&format!("<span>{item}</span>")),
+            "{item}: {found}"
         );
     }
     trial

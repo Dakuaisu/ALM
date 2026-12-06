@@ -7,6 +7,7 @@ use alm_core::Role;
 use alm_core::confirmation::order_planner::{OrderPlanner, OrderPlannerError};
 use alm_core::confirmation::{ConfirmationFixture, PurchaseDraft};
 
+use super::widgets::search_popup;
 use super::{denied, money_r};
 use crate::gst_print::{esc, indian_digits};
 use crate::quantity_display::stock_label;
@@ -107,8 +108,9 @@ fn draft_card(draft: &PurchaseDraft, warnings: &[String]) -> String {
     let supplier = draft.supplier.as_ref().map_or("", |s| s.name.as_str());
     let date = draft.date.map_or_else(String::new, |d| d.to_string());
     let mut html = format!(
-        r#"<div class="card" style="margin-bottom:12px"><div class="sectit">New Purchase Order</div><form data-action="order_po" data-payload="terms"><div class="f3"><div><label>Supplier * <input class="inp" name="supplier" value="{}"></label></div><div><label>Order date <input class="inp" type="date" name="date" value="{date}"></label></div><div><label>Note <input class="inp" name="note" value="{}"></label></div></div><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="num">Order Qty</th><th class="num">Rate</th></tr></thead><tbody>"#,
+        r#"<div class="card" style="margin-bottom:12px"><div class="sectit">New Purchase Order</div><form data-action="order_po" data-payload="terms"><div class="f3"><div class="autobox"><label for="order-supplier">Supplier *</label><input id="order-supplier" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="order-supplier-list" name="supplier" data-search="order_supplier_search" placeholder="Supplier…" autocomplete="off" value="{}">{}</div><div><label>Order date <input class="inp" type="date" name="date" value="{date}"></label></div><div><label>Note <input class="inp" name="note" value="{}"></label></div></div><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="num">Order Qty</th><th class="num">Rate</th></tr></thead><tbody>"#,
         esc(supplier),
+        search_popup("order-supplier-list", "Supplier"),
         esc(&draft.note)
     );
     for line in &draft.items {

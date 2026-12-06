@@ -1,35 +1,61 @@
 //! New Bill customer and item suggestions.
 use alm_core::confirmation::owner_billing::BillingDirectory;
+use alm_core::{DraftCustomerId, Money, Role};
 
 use crate::{Trial, views};
 
 impl Trial {
+    /// Current customer balance for the New Bill picker (`Owner` ledger or `Manager` book).
+    pub(crate) fn customer_balance_for_picker(&self, id: &str) -> Money {
+        match self.role() {
+            Role::Owner => self
+                .posted
+                .customer_ledger(Role::Owner, &DraftCustomerId::new(id.to_owned()))
+                .map_or(Money::from_minor_units(0), |ledger| ledger.closing),
+            Role::Manager => self
+                .posted
+                .lists
+                .customers
+                .iter()
+                .find(|row| row.id == id)
+                .map_or(Money::from_minor_units(0), |row| row.balance),
+        }
+    }
+
     pub(crate) fn bill_customer_search(&self, q: &str) -> String {
-        let names = self.manager_customers();
-        let found: Vec<(String, String)> = match &names {
-            Some(names) => BillingDirectory::search_customer_names(names, q)
+        let found: Vec<(String, String, String)> = match self.manager_customers() {
+            // Names-only fallback when a Manager has not pulled its book.
+            Some(names) => BillingDirectory::search_customer_names(&names, q)
                 .into_iter()
-                .map(|c| (c.id.clone(), c.name.clone()))
+                .map(|c| (c.id.clone(), c.name.clone(), String::new()))
                 .collect(),
             None => self
                 .directory
                 .search_customers(self.drafting(), q)
                 .into_iter()
-                .map(|c| (c.id, c.name))
+                .map(|c| {
+                    let closing = self.customer_balance_for_picker(&c.id);
+                    let sub = if closing.minor_units() > 0 {
+                        format!("due {}", views::money_r(closing))
+                    } else {
+                        c.mobile
+                    };
+                    (c.id, c.name, sub)
+                })
                 .collect(),
         };
         let options: Vec<_> = found
             .iter()
-            .map(|(id, name)| [("customer", id.as_str()), ("customer_q", name.as_str())])
+            .map(|(id, name, _)| [("customer", id.as_str()), ("customer_q", name.as_str())])
             .collect();
         views::search_options(
             &found
                 .iter()
                 .zip(&options)
-                .map(|((_, name), fill)| views::SearchOption {
+                .map(|((_, name, sub), fill)| views::SearchOption {
                     fill,
                     label: name,
-                    sub: "",
+                    sub,
                     submit: Some("select"),
                 })
                 .collect::<Vec<_>>(),

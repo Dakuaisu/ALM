@@ -60,7 +60,7 @@ function fields(form, submitter) {
   return Object.fromEntries(new FormData(form, submitter));
 }
 
-async function copy(command) {
+async function copy(command, copied) {
   try {
     const text = await invoke(command);
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -73,7 +73,7 @@ async function copy(command) {
       document.execCommand("copy");
       area.remove();
     }
-    note("Copied ✓");
+    note(copied || "Copied ✓");
   } catch (error) {
     note("Copy failed: " + String(error), true);
   }
@@ -82,7 +82,7 @@ async function copy(command) {
 async function act(element, submitter) {
   const action = element.dataset.action;
   const data = element.dataset;
-  if (data.copy) return copy(data.copy);
+  if (data.copy) return copy(data.copy, data.copied);
   if (action === "screen") {
     return run("screen", { tab: data.tab });
   }

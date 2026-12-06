@@ -128,7 +128,7 @@ pub fn tabs(active: &str) -> String {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="share_file" data-command="export_file" data-q="csv">⬇ Sales CSV</button></template>"#;
     }
     if active == "godown" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="godown_copy_text">📋 Copy List</button></template>"#;
+        html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="godown_copy_text" data-copied="Godown list copied ✓">📋 Copy List</button></template>"#;
     }
     if active == "ratelist" {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="rate_copy_text">📋 Copy</button><button type="button" class="btn" data-action="screen" data-tab="rateprint">🖨️ Print</button><button type="button" class="btn" data-action="screen" data-tab="rateprint">📄 Save PDF</button><button type="button" class="btn wa" data-action="open_url" data-command="rate_whatsapp_url">💬 WhatsApp</button></template>"#;
@@ -137,7 +137,7 @@ pub fn tabs(active: &str) -> String {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="screen" data-tab="reorder">🔁 Reorder List</button></template>"#;
     }
     if active == "reorder" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="reorder_copy_text">📋 Copy List</button></template>"#;
+        html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="reorder_copy_text" data-copied="Reorder list copied ✓">📋 Copy List</button></template>"#;
     }
     if active == "bill" {
         html += r#"<template id="screen-actions"><button type="button" class="btn ghost" data-action="bill_fresh">＋ Fresh Bill</button></template>"#;

@@ -249,15 +249,28 @@ test("data-search inputs list Rust options and a pick fills fields then submits 
   assert.equal(h.calls.filter((c) => c.command === "bill_header").length, 1);
 });
 
-test("data-copy writes the Rust-provided text to the clipboard", async () => {
+test("data-copy writes the Rust-provided text to the clipboard and uses data-copied toast when set", async () => {
+  const prepended = [];
   const h = harness({ godown_copy_text: "*Godown Stock* (30-Apr-2025)" });
-  const button = { tagName: "BUTTON", dataset: { copy: "godown_copy_text" } };
+  h.view.prepend = (node) => prepended.push(node.textContent);
+  const generic = { tagName: "BUTTON", dataset: { copy: "godown_copy_text" } };
   await h.ids.app.listeners.click({
-    target: { closest: (s) => (s.includes("data-fill") ? null : button) },
+    target: { closest: (s) => (s.includes("data-fill") ? null : generic) },
   });
   await tick(5);
   assert.deepEqual(h.clipboard, ["*Godown Stock* (30-Apr-2025)"]);
   assert.equal(h.calls.at(-1).command, "godown_copy_text");
+  assert.equal(prepended.at(-1), "Copied ✓");
+
+  const custom = {
+    tagName: "BUTTON",
+    dataset: { copy: "godown_copy_text", copied: "Godown list copied ✓" },
+  };
+  await h.ids.app.listeners.click({
+    target: { closest: (s) => (s.includes("data-fill") ? null : custom) },
+  });
+  await tick(5);
+  assert.equal(prepended.at(-1), "Godown list copied ✓");
 });
 
 test("Browse uses the current value without an input event", async () => {

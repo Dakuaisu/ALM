@@ -1810,6 +1810,20 @@ fn every_search_list_has_a_labelled_opener_and_native_option_buttons() {
     assert_widget(&gst, "gst-customer-list", "Customer");
     assert_widget(&gst, "gst-item-list-0", "Item 1");
     assert_widget(&gst, "gst-item-list-1", "Item 2");
+    trial.crate_form = Some(views::CrateForm {
+        rows: vec![Default::default()],
+        ..Default::default()
+    });
+    let crates = trial.render("crates").unwrap();
+    assert_widget(&crates, "crate-item-list-0", "Component 1");
+    trial.order.draft = Some(alm_core::confirmation::PurchaseDraft {
+        supplier: None,
+        date: Some(day()),
+        note: String::new(),
+        items: Vec::new(),
+    });
+    let order = trial.render("order").unwrap();
+    assert_widget(&order, "order-supplier-list", "Supplier");
     let receipt_options = crate::views::receipt_customer_options(
         &trial.posted,
         &trial.directory,
@@ -1826,6 +1840,8 @@ fn every_search_list_has_a_labelled_opener_and_native_option_buttons() {
         trial.gst_customer_options("").unwrap(),
         trial.item_options("", "item_1", Some("fill")).unwrap(),
         trial.item_options("", "item", None).unwrap(),
+        trial.crate_item_options("", "product_q_0").unwrap(),
+        trial.order_supplier_options("").unwrap(),
     ] {
         assert!(options.contains(r#"<div role="option" aria-selected="false"><button type="button" tabindex="-1" aria-label=""#), "{options}");
         assert!(options.contains("</button></div>"), "{options}");
@@ -2091,5 +2107,76 @@ fn the_header_shows_the_signed_in_account_role_and_authority() {
     assert!(
         crate::views::session_header(Some(("<b>", alm_core::Role::Owner)), None)
             .contains("&lt;b&gt; · Owner")
+    );
+}
+
+#[test]
+fn crate_component_and_order_supplier_autocompletes_follow_html_and_matrix() {
+    use std::collections::HashMap;
+    let root = Root::new("autocompletes");
+    let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
+
+    // Crate component autocomplete matches item or brand and fills hidden ID + typed name.
+    trial.crate_form = Some(views::CrateForm {
+        rows: vec![("1".into(), "2".into(), "Case".into())],
+        ..Default::default()
+    });
+    let html = trial.render("crates").unwrap();
+    assert!(
+        html.contains(r#"name="product_q_0" data-search="crate_item_search""#)
+            && html.contains(r#"value="Synthetic Lime""#)
+            && html.contains(r#"<input type="hidden" name="product_0" value="1">"#),
+        "{html}"
+    );
+    let soda_opts = trial.crate_item_options("soda", "product_q_0").unwrap();
+    assert!(
+        soda_opts.contains(r#"data-fill="product_0=2&amp;product_q_0=Synthetic%20Soda""#)
+            && soda_opts.contains("<span>Synthetic Soda</span>"),
+        "{soda_opts}"
+    );
+    // Rejects stale hidden product ID when typed name no longer matches it, keeping the form open.
+    let stale: HashMap<String, String> = [
+        ("name", "Crate"),
+        ("price", "100"),
+        ("product_0", "1"),
+        ("product_q_0", "Edited text"),
+        ("qty_0", "1"),
+        ("unit_0", "Case"),
+        ("intent", "save"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    assert!(trial.crate_submit(stale).is_err());
+    assert!(trial.crate_form.is_some());
+
+    // Valid picked product_q_0 + product_0 saves cleanly.
+    let valid: HashMap<String, String> = [
+        ("name", "Soda Crate"),
+        ("price", "120"),
+        ("product_0", "2"),
+        ("product_q_0", "Synthetic Soda"),
+        ("qty_0", "2"),
+        ("unit_0", "Case"),
+        ("intent", "save"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    trial.crate_submit(valid).unwrap();
+
+    // Manager retains Crates component autocomplete without buy rates.
+    trial.set_owner(false).unwrap();
+    let mgr_opts = trial.crate_item_options("lime", "product_q_0").unwrap();
+    assert!(mgr_opts.contains("Synthetic Lime") && !mgr_opts.contains('₹'));
+    assert!(trial.order_supplier_options("").is_err());
+
+    // Order Planner New PO supplier autocomplete filters suppliers case-insensitively for Owner.
+    trial.set_owner(true).unwrap();
+    let sup_opts = trial.order_supplier_options("depot").unwrap();
+    assert!(
+        sup_opts.contains(r#"data-fill="supplier=Synthetic%20Depot""#)
+            && !sup_opts.contains("Synthetic Wholesale"),
+        "{sup_opts}"
     );
 }

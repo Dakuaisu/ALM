@@ -82,13 +82,18 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "product_delete" | "product_preview" => C::Products,
         "supplier_add" => C::AddSupplier,
         "supplier_quotes" => C::SetSupplierPrices,
-        "order_add" | "order_qty" | "order_remove" | "order_low" | "order_checkout"
-        | "order_discard" => C::OrderPlanner,
+        "order_add"
+        | "order_qty"
+        | "order_remove"
+        | "order_low"
+        | "order_checkout"
+        | "order_discard"
+        | "order_supplier_search" => C::OrderPlanner,
         "order_po" => C::SavePurchaseOrder,
         "po_receive" | "po_receive_close" => C::Purchases,
         "po_receive_save" => C::ReceiveGoods,
         "po_close" => C::ClosePurchaseOrder,
-        "crate_new" | "crate_edit" | "crate_close" => C::Crates,
+        "crate_new" | "crate_edit" | "crate_close" | "crate_item_search" => C::Crates,
         "crate_submit" => C::SaveCrate,
         "crate_delete" => C::DeleteCrate,
         "legacy_dry_run"

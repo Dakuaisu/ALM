@@ -38,6 +38,36 @@ impl Trial {
             .ok_or_else(|| "Tick at least one item.".into())
     }
 
+    fn catalog_item_rows(
+        &self,
+        role: alm_core::Role,
+        q: &str,
+    ) -> Result<Vec<(u64, String, String)>, String> {
+        Ok(match role {
+            alm_core::Role::Owner => self
+                .posted
+                .product_suggestions(role, q)
+                .map_err(refusal)?
+                .into_iter()
+                .map(|row| (row.product.value(), row.item, row.brand))
+                .collect(),
+            alm_core::Role::Manager => {
+                let needle = q.trim().to_lowercase();
+                self.posted
+                    .lists
+                    .products
+                    .iter()
+                    .filter(|p| {
+                        p.item.to_lowercase().contains(&needle)
+                            || p.brand.to_lowercase().contains(&needle)
+                    })
+                    .take(40)
+                    .map(|p| (p.id, p.item.clone(), p.brand.clone()))
+                    .collect()
+            }
+        })
+    }
+
     /// The item autocomplete for GST lines (`field` is the line's item box) and the Godown.
     pub(crate) fn item_options(
         &self,
@@ -52,41 +82,78 @@ impl Trial {
         } else {
             alm_core::permissions::Capability::Godown
         })?;
-        let rows: Vec<(String, String)> = match role {
-            alm_core::Role::Owner => self
-                .posted
-                .product_suggestions(role, q)
-                .map_err(refusal)?
-                .into_iter()
-                .map(|row| (row.item, row.brand))
-                .collect(),
-            alm_core::Role::Manager => {
-                let needle = q.trim().to_lowercase();
-                self.posted
-                    .lists
-                    .products
-                    .iter()
-                    .filter(|p| {
-                        p.item.to_lowercase().contains(&needle)
-                            || p.brand.to_lowercase().contains(&needle)
-                    })
-                    .take(40)
-                    .map(|p| (p.item.clone(), p.brand.clone()))
-                    .collect()
-            }
-        };
+        let rows = self.catalog_item_rows(role, q)?;
         let fills: Vec<_> = rows
             .iter()
-            .map(|(item, _)| [(field, item.as_str())])
+            .map(|(_, item, _)| [(field, item.as_str())])
             .collect();
         let options: Vec<_> = rows
             .iter()
             .zip(&fills)
-            .map(|((item, brand), fill)| SearchOption {
+            .map(|((_, item, brand), fill)| SearchOption {
                 fill,
                 label: item,
                 sub: brand,
                 submit,
+            })
+            .collect();
+        Ok(views::search_options(&options))
+    }
+
+    /// The component item autocomplete in the crate builder (`field` is `product_q_{row}`).
+    pub(crate) fn crate_item_options(&self, q: &str, field: &str) -> Result<String, String> {
+        let Some(index) = field
+            .strip_prefix("product_q_")
+            .and_then(|suffix| suffix.parse::<usize>().ok())
+        else {
+            return Err("Unknown field.".into());
+        };
+        let role = self.require(alm_core::permissions::Capability::Crates)?;
+        let rows = self.catalog_item_rows(role, q)?;
+        let id_field = format!("product_{index}");
+        let ids: Vec<String> = rows.iter().map(|(id, _, _)| id.to_string()).collect();
+        let fills: Vec<_> = rows
+            .iter()
+            .zip(&ids)
+            .map(|((_, item, _), id)| [(id_field.as_str(), id.as_str()), (field, item.as_str())])
+            .collect();
+        let options: Vec<_> = rows
+            .iter()
+            .zip(&fills)
+            .map(|((_, item, brand), fill)| SearchOption {
+                fill,
+                label: item,
+                sub: brand,
+                submit: None,
+            })
+            .collect();
+        Ok(views::search_options(&options))
+    }
+
+    /// The supplier autocomplete in the Order Planner's New Purchase Order card (`poForm`).
+    pub(crate) fn order_supplier_options(&self, q: &str) -> Result<String, String> {
+        let role = self.require(alm_core::permissions::Capability::OrderPlanner)?;
+        let needle = q.trim().to_lowercase();
+        let rows: Vec<_> = self
+            .posted
+            .purchase_suppliers(role)
+            .map_err(refusal)?
+            .iter()
+            .filter(|s| s.name.to_lowercase().contains(&needle))
+            .take(40)
+            .collect();
+        let fills: Vec<_> = rows
+            .iter()
+            .map(|s| [("supplier", s.name.as_str())])
+            .collect();
+        let options: Vec<_> = rows
+            .iter()
+            .zip(&fills)
+            .map(|(s, fill)| SearchOption {
+                fill,
+                label: &s.name,
+                sub: "",
+                submit: None,
             })
             .collect();
         Ok(views::search_options(&options))
@@ -148,4 +215,18 @@ pub fn gst_item_search(
 #[tauri::command(async)]
 pub fn godown_item_search(state: State<'_, AppState>, q: String) -> Result<String, String> {
     lock(&state)?.item_options(&q, "item", None)
+}
+
+#[tauri::command(async)]
+pub fn crate_item_search(
+    state: State<'_, AppState>,
+    q: String,
+    field: String,
+) -> Result<String, String> {
+    lock(&state)?.crate_item_options(&q, &field)
+}
+
+#[tauri::command(async)]
+pub fn order_supplier_search(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    lock(&state)?.order_supplier_options(&q)
 }

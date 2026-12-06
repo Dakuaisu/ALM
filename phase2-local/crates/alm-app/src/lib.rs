@@ -231,6 +231,8 @@ pub fn run() {
                 copy::receipt_customer_search,
                 copy::gst_item_search,
                 copy::godown_item_search,
+                copy::crate_item_search,
+                copy::order_supplier_search,
                 stock::stock_filter,
                 stock::stock_lots,
                 stock::stock_lots_close,

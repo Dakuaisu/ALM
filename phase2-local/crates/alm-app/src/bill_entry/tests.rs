@@ -250,3 +250,107 @@ fn saved_product_with_non_exact_tax_can_be_rendered_and_saved_as_a_draft() {
         "{html}"
     );
 }
+
+#[test]
+fn bill_customer_picker_shows_due_or_mobile_and_balance_note_for_owner_and_manager() {
+    let root = Root::new();
+    let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+
+    // Give Synthetic Market (batch1-market) an unpaid credit balance of ₹100;
+    // Synthetic Customer (batch1-customer) has balance 0 and mobile 90000 00001.
+    trial
+        .send(&alm_sync::Intent::SaveOpening {
+            customer: "batch1-market".into(),
+            amount: Some(Money::from_minor_units(10_000)),
+            date: None,
+        })
+        .unwrap();
+
+    // Suggestions show "due ₹100" for due customer and mobile when balance <= 0.
+    let opts = trial.bill_customer_search("");
+    assert!(
+        opts.contains("<span>Synthetic Market</span><small>due ₹100</small>"),
+        "{opts}"
+    );
+    assert!(
+        opts.contains("<span>Synthetic Customer</span><small>90000 00001</small>"),
+        "{opts}"
+    );
+
+    // Selecting a zero-balance customer renders mobile (with phone icon) and "No old balance".
+    trial.render("bill").unwrap();
+    trial
+        .bill_header(header("batch1-customer", Intent::Select))
+        .unwrap();
+    let html = trial.render("bill").unwrap();
+    assert!(
+        html.contains("90000 00001")
+            && html.contains("No old balance")
+            && html.contains("<rect x=\"5\" y=\"1.9\" width=\"6\" height=\"12.2\" rx=\"1.2\"/>"),
+        "{html}"
+    );
+
+    // Selecting a due customer shows "Old balance: ₹100".
+    trial
+        .bill_header(header("batch1-market", Intent::Select))
+        .unwrap();
+    let html = trial.render("bill").unwrap();
+    assert!(
+        html.contains(r#"<b class="neg">Old balance: ₹100</b>"#),
+        "{html}"
+    );
+
+    // Advance balance shows positive Advance note.
+    trial
+        .send(&alm_sync::Intent::SaveOpening {
+            customer: "batch1-market".into(),
+            amount: Some(Money::from_minor_units(-5_000)),
+            date: None,
+        })
+        .unwrap();
+    let html = trial.render("bill").unwrap();
+    assert!(
+        html.contains(r#"<span class="pos">Advance: ₹50</span>"#),
+        "{html}"
+    );
+
+    // Twin customer names trigger the duplicate-name check mobile warning.
+    let draft = trial.current.as_ref().unwrap().0.clone();
+    let twins_html = crate::views::bill_screen(&crate::views::BillView {
+        authority: trial.drafting(),
+        directory: &trial.directory,
+        draft: &draft,
+        saved: false,
+        saved_ids: &[],
+        role: Role::Owner,
+        crates: &[],
+        catalog: None,
+        posts_at: None,
+        customer_note: Some(crate::views::BillCustomerNote {
+            mobile: "90000 00002".into(),
+            balance: Money::from_minor_units(0),
+            twins: 2,
+        }),
+    });
+    assert!(
+        twins_html.contains("2 customers have this name — check the mobile"),
+        "{twins_html}"
+    );
+
+    // Manager with manager_book() sees the same customer due/mobile in search and note (DEC-034).
+    trial.set_owner(false).unwrap();
+    trial.render("bill").unwrap();
+    let mgr_opts = trial.bill_customer_search("customer");
+    assert!(
+        mgr_opts.contains("<span>Synthetic Customer</span><small>90000 00001</small>"),
+        "{mgr_opts}"
+    );
+    trial
+        .bill_header(header("batch1-customer", Intent::Select))
+        .unwrap();
+    let mgr_html = trial.render("bill").unwrap();
+    assert!(
+        mgr_html.contains("No old balance") && mgr_html.contains("90000 00001"),
+        "{mgr_html}"
+    );
+}

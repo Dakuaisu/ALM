@@ -79,6 +79,26 @@ impl Trial {
             })
             .flatten()
             .map(|priced| priced.total);
+        let customer_note = if self.manager_customers().is_none()
+            && let alm_core::DraftCustomer::Selected { id, name } = draft.customer()
+        {
+            let mobile = self
+                .directory
+                .customer(self.drafting(), id.value())
+                .map_or_else(|_| String::new(), |c| c.mobile);
+            let twins = self
+                .directory
+                .customers(self.drafting())
+                .filter(|c| c.name == *name)
+                .count();
+            Some(views::BillCustomerNote {
+                mobile,
+                balance: self.customer_balance_for_picker(id.value()),
+                twins,
+            })
+        } else {
+            None
+        };
         Ok(views::bill_screen(&views::BillView {
             authority: self.drafting(),
             directory: &self.directory,
@@ -89,6 +109,7 @@ impl Trial {
             crates: &crates,
             catalog: catalog.as_deref(),
             posts_at,
+            customer_note,
         }))
     }
 
@@ -119,6 +140,7 @@ impl Trial {
             crates: &crates,
             catalog: catalog.as_deref(),
             posts_at: None,
+            customer_note: None,
         }))
     }
     pub(super) fn fresh_bill(&mut self, saved_ids: &[DraftId]) -> Result<(), String> {

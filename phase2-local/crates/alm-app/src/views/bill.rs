@@ -3,13 +3,21 @@ use std::fmt::Write as _;
 
 use alm_core::confirmation::ConfirmationFixture;
 use alm_core::confirmation::owner_billing::{
-    BillingDirectory, NewBillCrate, NewBillItem, NewBillPricing,
+    BalanceSide, BillingDirectory, NewBillCrate, NewBillItem, NewBillPricing,
 };
-use alm_core::{DraftCustomer, ProvisionalDraft, Role};
+use alm_core::{DraftCustomer, Money, ProvisionalDraft, Role};
 
 use crate::gst_print::{esc, inr};
 
+use super::icons::icon;
+use super::money_r;
 use super::widgets::search_popup;
+
+pub struct BillCustomerNote {
+    pub mobile: String,
+    pub balance: Money,
+    pub twins: usize,
+}
 
 pub struct BillView<'a> {
     pub authority: &'a ConfirmationFixture,
@@ -23,7 +31,9 @@ pub struct BillView<'a> {
     /// A Manager's pulled catalog (names and sale prices), which its preview prices from.
     pub catalog: Option<&'a [alm_core::projection::ProjectedProduct]>,
     /// A Manager's saved bill as the authority will price it (selling rates), for its Post form.
-    pub posts_at: Option<alm_core::Money>,
+    pub posts_at: Option<Money>,
+    /// Selected customer's contact and prior balance (`showCustBal`).
+    pub customer_note: Option<BillCustomerNote>,
 }
 
 pub fn bill_screen(view: &BillView<'_>) -> String {
@@ -241,10 +251,11 @@ fn header(html: &mut String, view: &BillView<'_>) {
     };
     let _ = write!(
         html,
-        r#"<div class="card"><form id="bill-header" class="f3" data-action="bill_header" data-payload="header"><div class="autobox"><label for="bill-customer">Customer / Party</label><input id="bill-customer" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-customer-list" name="customer_q" data-search="bill_customer_search" placeholder="Search customer…" autocomplete="off" value="{}"><input type="hidden" name="customer" value="{}">{}</div>"#,
+        r#"<div class="card"><form id="bill-header" class="f3" data-action="bill_header" data-payload="header"><div class="autobox"><label for="bill-customer">Customer / Party</label><input id="bill-customer" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-customer-list" name="customer_q" data-search="bill_customer_search" placeholder="Search customer…" autocomplete="off" value="{}"><input type="hidden" name="customer" value="{}">{}{}</div>"#,
         esc(name),
         esc(selected),
-        search_popup("bill-customer-list", "Customer")
+        search_popup("bill-customer-list", "Customer"),
+        customer_balance_note(view.customer_note.as_ref()),
     );
     let _ = write!(
         html,
@@ -262,6 +273,33 @@ fn header(html: &mut String, view: &BillView<'_>) {
         html.push_str("</div>");
     }
     html.push_str("</div>");
+}
+
+fn customer_balance_note(note: Option<&BillCustomerNote>) -> String {
+    let Some(note) = note else {
+        return String::new();
+    };
+    let phone = if note.mobile.is_empty() {
+        String::new()
+    } else {
+        format!("{} {} · ", icon("phone", 13), esc(&note.mobile))
+    };
+    let balance = match BalanceSide::of(note.balance) {
+        Ok(BalanceSide::Due(due)) => format!(r#"<b class="neg">Old balance: {}</b>"#, money_r(due)),
+        Ok(BalanceSide::Advance(adv)) => {
+            format!(r#"<span class="pos">Advance: {}</span>"#, money_r(adv))
+        }
+        Ok(BalanceSide::Settled) | Err(_) => "No old balance".to_owned(),
+    };
+    let twins = if note.twins > 1 {
+        format!(
+            r#" · <b class="neg">{} customers have this name — check the mobile</b>"#,
+            note.twins
+        )
+    } else {
+        String::new()
+    };
+    format!(r#"<div class="help">{phone}{balance}{twins}</div>"#)
 }
 
 fn item_row(html: &mut String, index: usize, line: &NewBillItem, priced: bool) {
